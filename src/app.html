@@ -59,6 +59,14 @@ h2{font-size:17px;margin:22px 0 8px}
 .file{display:inline-flex;align-items:center;min-height:44px;color:var(--mute);font-size:15px;cursor:pointer;text-decoration:underline;margin-top:18px}
 .file input{position:absolute;opacity:0;width:1px;height:1px}
 .note{color:var(--mute);font-size:14px;margin-top:20px}
+.chords{display:flex;margin-top:8px;border-radius:10px;overflow:hidden;border:1px solid var(--line);min-height:40px}
+.chords span{display:grid;place-items:center;min-width:0;padding:6px 2px;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--line);color:var(--on-box);background:rgba(255,255,255,.04)}
+.chords span:first-child{border-left:0}
+.chords span.bar{border-left:2px solid rgba(234,242,236,.5)}
+.chords span.on{background:var(--loop);color:#0b2a22}
+.chords .wait{flex:1;color:#93aba3;font-weight:500}
+.opt{margin-top:12px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid light-dark(#b9cdc3,#2a4a42);background:light-dark(#fff,#132c26);color:var(--ink);font:600 15px Archivo,sans-serif;cursor:pointer}
+.opt[aria-pressed=true]{background:var(--box);color:var(--on-box);border-color:var(--box)}
 
 </style>
 </head>
@@ -73,6 +81,7 @@ h2{font-size:17px;margin:22px 0 8px}
       <canvas id="wave"></canvas>
       <div class="msg" id="msg">Tippe auf Aufnahme und spiel los.</div>
     </div>
+    <div class="chords" id="chords" hidden aria-label="Akkorde im Loop"></div>
     <div class="readout"><span id="rd1">–</span><span id="rd2"></span></div>
     <div class="stomp"><button id="rec" class="sb" aria-label="Aufnahme starten">REC</button></div>
     <p class="hint" id="hint">&nbsp;</p>
@@ -83,6 +92,7 @@ h2{font-size:17px;margin:22px 0 8px}
       <button class="s" id="again" disabled>Neu</button>
     </div>
   </section>
+  <button class="opt" id="chordsBtn" aria-pressed="false">Akkorde anzeigen</button>
 
   <h2 id="ch" hidden>Was hast du gemeint?</h2>
   <div class="cands" id="cands"></div>
@@ -94,6 +104,7 @@ h2{font-size:17px;margin:22px 0 8px}
 
 <script>
 /*LOOPJS*/
+/*CHORDSJS*/
 </script>
 <script>
 {
@@ -184,7 +195,7 @@ function pick(i) {
   const c = st.res.candidates[i];
   st.start = c.start; st.len = c.len; st.beats = c.beats;
   document.querySelectorAll('.cand').forEach(b => b.setAttribute('aria-pressed', b.dataset.i == i));
-  updateReadout();
+  updateReadout(); updateChords();
   ['click', 'half', 'dbl', 'again'].forEach(id => $(id).disabled = false);
   playLoop();
 }
@@ -235,6 +246,40 @@ function resetBtn() {
   if (st.take) requestAnimationFrame(draw);
 }
 
+// ---------- Akkorde (Extra-Funktion) ----------
+let chordsOn = false, chordSegs = null, chordCur = -1;
+try { chordsOn = JSON.parse(localStorage.getItem('looper.chords')) === true; } catch (e) {}
+function updateChords() {
+  const box = $('chords');
+  $('chordsBtn').setAttribute('aria-pressed', chordsOn);
+  box.hidden = !chordsOn || !st.take;
+  chordSegs = null; chordCur = -1;
+  if (box.hidden) return;
+  box.innerHTML = '<span class="wait">Erkenne Akkorde …</span>';
+  const key = st.start + ':' + st.len + ':' + st.beats;
+  setTimeout(() => {
+    if (!st.take || key !== st.start + ':' + st.len + ':' + st.beats) return;
+    const segs = ChordDetect.detectChords(st.mono, st.take.sampleRate, st.start, st.len, st.beats);
+    chordSegs = segs;
+    box.innerHTML = segs.map((c, i) => `<span style="flex:${c.b1 - c.b0}"${c.b0 % 4 === 0 && c.b0 ? ' class="bar"' : ''} data-i="${i}">${c.name}</span>`).join('');
+  }, 20);
+}
+function markChord(beat) {
+  if (!chordSegs) return;
+  const i = chordSegs.findIndex(c => beat >= c.b0 && beat < c.b1);
+  if (i === chordCur) return;
+  const els = $('chords').children;
+  if (els[chordCur]) els[chordCur].classList.remove('on');
+  if (els[i]) els[i].classList.add('on');
+  chordCur = i;
+}
+$('chordsBtn').onclick = () => {
+  chordsOn = !chordsOn;
+  try { localStorage.setItem('looper.chords', JSON.stringify(chordsOn)); } catch (e) {}
+  updateChords();
+};
+updateChords();
+
 // ---------- Anzeige ----------
 function draw() {
   const cv = $('wave'), g = cv.getContext('2d');
@@ -263,6 +308,7 @@ function draw() {
     const lenS = st.len / st.take.sampleRate;
     const p = Math.max(0, (st.ctx.currentTime - st.t0) % lenS) / lenS;
     g.fillStyle = '#ff5a4e'; g.fillRect(a + p * (b - a), 0, 2 * devicePixelRatio, H);
+    markChord(Math.floor(p * st.beats));
     requestAnimationFrame(draw);
   }
 }
@@ -274,7 +320,7 @@ $('rec').onclick = () => {
   if (st.take) return playLoop();
   startRec();
 };
-$('again').onclick = () => { stopLoop(); st.take = st.mono = st.res = null; $('cands').innerHTML = ''; $('ch').hidden = true; ['click','half','dbl','again'].forEach(id => $(id).disabled = true); $('rd1').textContent = '–'; $('rd2').textContent = ''; resetBtn(); draw(); startRec(); };
+$('again').onclick = () => { stopLoop(); st.take = st.mono = st.res = null; updateChords(); $('cands').innerHTML = ''; $('ch').hidden = true; ['click','half','dbl','again'].forEach(id => $(id).disabled = true); $('rd1').textContent = '–'; $('rd2').textContent = ''; resetBtn(); draw(); startRec(); };
 $('click').onclick = () => {
   const on = $('click').getAttribute('aria-pressed') !== 'true';
   $('click').setAttribute('aria-pressed', on);
@@ -283,7 +329,7 @@ $('click').onclick = () => {
 function manual(f) {
   st.len = Math.round(st.len * f); st.beats = Math.max(1, Math.round(st.beats * f));
   document.querySelectorAll('.cand').forEach(b => b.setAttribute('aria-pressed', false));
-  updateReadout(); playLoop();
+  updateReadout(); updateChords(); playLoop();
 }
 $('half').onclick = () => manual(0.5);
 $('dbl').onclick = () => manual(2);

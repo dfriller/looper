@@ -264,7 +264,9 @@
     const D1 = (recEnd - s0) / fps;
     let lastOn = s0;
     for (let t = Math.min(a1, T - 9); t > s0; t--) {
-      if (on[t] > onMax * 0.15 && on[t] >= on[t - 1] && on[t] >= on[t + 1]) { lastOn = t; break; }
+      // echter Anschlag: danach lauter als davor (Abdämpfen/Knacken am Ende zählt nicht)
+      if (on[t] > onMax * 0.15 && on[t] >= on[t - 1] && on[t] >= on[t + 1] &&
+          rms[Math.min(T - 1, t + 3)] > 1.05 * rms[Math.max(0, t - 3)]) { lastOn = t; break; }
     }
     // Schlagraster an die gespielten Anschläge anlegen (Start = Schlag 1). Über eine ganze
     // Phrase ist das genauer als die Autokorrelation, menschliches Wackeln wird toleriert.
@@ -402,5 +404,5 @@
     });
   }
 
-  g.LoopDetect = { detectLoops, renderLoop };
+  g.LoopDetect = { detectLoops, renderLoop, fft };
 })(typeof window !== 'undefined' ? window : globalThis);
