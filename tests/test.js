@@ -37,7 +37,8 @@ function make(spec) {
     for (let k = 0; k < beats * 2; k++) {
       const t = off + k * b / 2 + jit(jitter);
       if (t > buf.length / sr - 0.01) break;
-      if (kind === 'g') { if (k % 2 === 0 || k % 3 === 0) pluck(buf, t, midi(notes[(k * 3) % notes.length] - 12), 0.6, 0.3); }
+      if (kind === 'g' && spec.uniq) { const u = (k * 7919 + r * 0) % 101; if (k % 8 === 0 || u % 3 !== 1) pluck(buf, t, midi(48 + (k * 37 % 19)), 0.6, k % 8 === 0 ? 0.4 : k % 2 === 0 ? 0.28 : 0.16); }
+      else if (kind === 'g') { if (k % 2 === 0 || k % 3 === 0) pluck(buf, t, midi(notes[(k * 3) % notes.length] - 12), 0.6, 0.3); }
       else {
         if (k % 4 === 0 || k === beats * 2 - 3) drum(buf, t, 'k', 0.8);
         if (k % 4 === 2) drum(buf, t, 's', 0.5);
@@ -57,6 +58,9 @@ const tests = [
   { name: 'Drums 1.5x, 4 Takte 85bpm', bpm: 85, beats: 16, reps: 1.5, pre: 0.2, post: 0, kind: 'd', jitter: 0.01 },
   { name: 'Gitarre 2x, 16 Schläge 75bpm, stark ungenau', bpm: 75, beats: 16, reps: 2, pre: 1.0, post: 0.6, kind: 'g', jitter: 0.035 },
   { name: 'Drums 2x, 1 Takt 140bpm', bpm: 140, beats: 4, reps: 2, pre: 0.2, post: 0.3, kind: 'd', jitter: 0.006 },
+  { name: 'Gitarre 1x, 32 Schläge 141bpm, Stopp +2.2s (Ausklingen)', bpm: 141, beats: 32, reps: 1, pre: 0.6, post: 2.2, kind: 'g', uniq: 1, jitter: 0.02 },
+  { name: 'Drums 1x, 16 Schläge 96bpm, Stopp +1.8s', top2: 1, bpm: 96, beats: 16, reps: 1, pre: 0.4, post: 1.8, kind: 'd', jitter: 0.012 },
+  { name: 'Gitarre 1x, 12 Schläge 120bpm, Stopp +1.5s (3 Takte bleiben 3 Takte)', bpm: 120, beats: 12, reps: 1, pre: 0.4, post: 1.5, kind: 'g', uniq: 1, jitter: 0.015 },
   { name: 'Gitarre 1x, 16 Schläge 100bpm, Stopp +0.35s', bpm: 100, beats: 16, reps: 1, pre: 0.3, post: 0.35, kind: 'g', jitter: 0.02 },
 ];
 for (const t of tests) {
