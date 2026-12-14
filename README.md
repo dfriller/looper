@@ -6,4 +6,4 @@ Phrase einspielen, die App erkennt den gemeinten Loop.
 - `src/loop.js`: Loop-Erkennung, `src/app.html`: UI-Vorlage
 - `tests/`: synthetische Tests (`node tests/test.js`)
 
-Build: `python3 build.py` (setzt `src/app.html`, `src/loop.js`, `src/beat.js` zu `index.html` zusammen)
+Build: `python3 build.py` (setzt `src/app.html`, `src/loop.js` zu `index.html` zusammen)
