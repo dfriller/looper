@@ -66,6 +66,10 @@ h2{font-size:17px;margin:22px 0 8px}
 .chords span.on{background:var(--loop);color:#0b2a22}
 .chords .wait{flex:1;color:#93aba3;font-weight:500}
 .opt{margin-top:12px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid light-dark(#b9cdc3,#2a4a42);background:light-dark(#fff,#132c26);color:var(--ink);font:600 15px Archivo,sans-serif;cursor:pointer}
+.fxrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.fxrow .opt{margin-top:0}
+.fxamt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;margin-top:6px;color:var(--mute);font-size:15px}
+.fxamt input{width:100%;accent-color:#2f8f72;height:44px}
 .opt[aria-pressed=true]{background:var(--box);color:var(--on-box);border-color:var(--box)}
 
 </style>
@@ -93,6 +97,10 @@ h2{font-size:17px;margin:22px 0 8px}
     </div>
   </section>
   <button class="opt" id="chordsBtn" aria-pressed="false">Akkorde anzeigen</button>
+
+  <h2>Sound</h2>
+  <div class="fxrow" id="fx" role="group" aria-label="Sound-Effekt"></div>
+  <label class="fxamt" id="fxAmtRow" hidden>Stärke<input type="range" id="fxAmt" min="0" max="1.5" step="0.01" value="1"></label>
 
   <h2 id="ch" hidden>Was hast du gemeint?</h2>
   <div class="cands" id="cands"></div>
@@ -611,6 +619,116 @@ h2{font-size:17px;margin:22px 0 8px}
   g.ChordDetect = { detectChords };
 })(typeof window !== 'undefined' ? window : globalThis);
 
+// Sound-Effekte (Extra-Funktion): Presets aus Web-Audio-Bausteinen, ohne Bibliothek
+(function (g) {
+  const PRESETS = {
+    pur: { name: 'Pur' },
+    raum: { name: 'Raum', comp: 1, verb: [0.9, 0.22] },
+    halle: { name: 'Halle', comp: 1, verb: [3.2, 0.38, 0.025] },
+    echo: { name: 'Echo', comp: 1, delay: [0.75, 0.38, 0.3], verb: [1.2, 0.12] },
+    ambient: { name: 'Ambient', comp: 1, chorus: [0.35, 0.006, 0.45], delay: [1, 0.5, 0.3], verb: [5.5, 0.55, 0.04], tilt: -4 },
+    lofi: { name: 'Lo-Fi', comp: 2, band: [320, 3200], drive: 2.2, chorus: [0.55, 0.0035, 0.6], noise: 0.004, verb: [0.7, 0.12] },
+  };
+  const irCache = new Map();
+  // Nachhall-Impulsantwort: Rauschen mit exponentiellem Abklingen, Höhen klingen schneller ab
+  function impulse(c, secs) {
+    const key = c.sampleRate + ':' + secs;
+    if (irCache.has(key)) return irCache.get(key);
+    const n = Math.round(secs * c.sampleRate), b = c.createBuffer(2, n, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch); let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / n, a = Math.pow(1 - t, 2.2) * Math.exp(-3 * t);
+        const k = 0.25 + 0.7 * (1 - t); // dunkler werdend
+        lp += k * ((Math.random() * 2 - 1) - lp);
+        d[i] = lp * a * (i < 64 ? i / 64 : 1);
+      }
+    }
+    irCache.set(key, b);
+    return b;
+  }
+  function driveCurve(k) {
+    const n = 2048, cu = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; cu[i] = Math.tanh(k * x) / Math.tanh(k); }
+    return cu;
+  }
+  // baut die Kette; beat = Sekunden pro Schlag (für tempo-synchrones Echo), amount 0..1.5
+  function build(c, id, beat, amount) {
+    const p = PRESETS[id] || PRESETS.pur;
+    const input = c.createGain(), output = c.createGain(), nodes = [input, output], stops = [];
+    const mk = n => (nodes.push(n), n);
+    let dry = input;
+    if (p.band) {
+      const hp = mk(c.createBiquadFilter()); hp.type = 'highpass'; hp.frequency.value = p.band[0];
+      const lp = mk(c.createBiquadFilter()); lp.type = 'lowpass'; lp.frequency.value = p.band[1]; lp.Q.value = 0.9;
+      dry.connect(hp).connect(lp); dry = lp;
+    }
+    if (p.drive) {
+      const ws = mk(c.createWaveShaper()); ws.curve = driveCurve(p.drive); ws.oversample = '2x';
+      const pre = mk(c.createGain()); pre.gain.value = 1.4; const post = mk(c.createGain()); post.gain.value = 0.7;
+      dry.connect(pre).connect(ws).connect(post); dry = post;
+    }
+    if (p.chorus) { // zwei modulierte Verzögerungen, links/rechts gegenläufig
+      const [rate, depth, mix] = p.chorus, m = mk(c.createChannelMerger(2)), sum = mk(c.createGain());
+      const dryG = mk(c.createGain()); dryG.gain.value = 1 - mix * Math.min(1, amount) * 0.6;
+      dry.connect(dryG).connect(sum);
+      for (let ch = 0; ch < 2; ch++) {
+        const dl = mk(c.createDelay(0.1)); dl.delayTime.value = 0.018 + ch * 0.004;
+        const lfo = mk(c.createOscillator()); lfo.frequency.value = rate * (ch ? 1.13 : 1);
+        const lg = mk(c.createGain()); lg.gain.value = depth * (ch ? -1 : 1);
+        lfo.connect(lg).connect(dl.delayTime); lfo.start(); stops.push(lfo);
+        const wg = mk(c.createGain()); wg.gain.value = mix * Math.min(1, amount);
+        dry.connect(dl).connect(wg).connect(m, 0, ch);
+      }
+      m.connect(sum); dry = sum;
+    }
+    if (p.tilt) {
+      const hs = mk(c.createBiquadFilter()); hs.type = 'highshelf'; hs.frequency.value = 3500; hs.gain.value = p.tilt;
+      dry.connect(hs); dry = hs;
+    }
+    let comp = null;
+    if (p.comp) {
+      comp = mk(c.createDynamicsCompressor());
+      comp.threshold.value = p.comp === 2 ? -26 : -20; comp.ratio.value = p.comp === 2 ? 6 : 3;
+      comp.attack.value = 0.008; comp.release.value = 0.2; comp.knee.value = 8;
+      dry.connect(comp); dry = comp;
+    }
+    dry.connect(output);
+    if (p.delay) { // Echo im Tempo, gefiltert, Ping-Pong
+      const [beats, fb, wet] = p.delay, t = Math.min(1.9, beats * beat);
+      const l = mk(c.createDelay(2)), r = mk(c.createDelay(2)); l.delayTime.value = t; r.delayTime.value = t;
+      const f = mk(c.createBiquadFilter()); f.type = 'lowpass'; f.frequency.value = 2800;
+      const fbG = mk(c.createGain()); fbG.gain.value = Math.min(0.75, fb * (0.6 + 0.4 * amount));
+      const send = mk(c.createGain()); send.gain.value = wet * amount;
+      const m = mk(c.createChannelMerger(2));
+      dry.connect(send).connect(f).connect(l); l.connect(r); r.connect(fbG).connect(l);
+      l.connect(m, 0, 0); r.connect(m, 0, 1); m.connect(output);
+    }
+    if (p.verb) {
+      const [secs, wet, pre] = p.verb;
+      const cv = mk(c.createConvolver()); cv.buffer = impulse(c, secs);
+      const send = mk(c.createGain()); send.gain.value = wet * amount;
+      let s = dry.connect(send);
+      if (pre) { const pd = mk(c.createDelay(0.2)); pd.delayTime.value = pre; s = s.connect(pd); }
+      s.connect(cv).connect(output);
+    }
+    if (p.noise) { // leises Bandrauschen
+      const n = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = n.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const src = mk(c.createBufferSource()); src.buffer = n; src.loop = true;
+      const nf = mk(c.createBiquadFilter()); nf.type = 'bandpass'; nf.frequency.value = 1800; nf.Q.value = 0.5;
+      const ng = mk(c.createGain()); ng.gain.value = p.noise * amount;
+      src.connect(nf).connect(ng).connect(output); src.start(); stops.push(src);
+    }
+    output.gain.value = p.verb && p.verb[0] > 3 ? 0.85 : 1;
+    return {
+      input, output,
+      dispose() { stops.forEach(s => { try { s.stop(); } catch (e) {} }); nodes.forEach(n => { try { n.disconnect(); } catch (e) {} }); }
+    };
+  }
+  g.LoopFx = { PRESETS, build };
+})(typeof window !== 'undefined' ? window : globalThis);
+
 </script>
 <script>
 {
@@ -729,7 +847,7 @@ function playLoop() {
   const rendered = LoopDetect.renderLoop(chs, st.start, st.len, tk.sampleRate);
   const lb = c.createBuffer(chs.length, st.len, tk.sampleRate);
   rendered.forEach((d, k) => lb.copyToChannel(d, k));
-  const s1 = c.createBufferSource(); s1.buffer = lb; s1.loop = true; s1.connect(c.destination);
+  const s1 = c.createBufferSource(); s1.buffer = lb; s1.loop = true; fxConnect(s1);
   const s2 = c.createBufferSource(); s2.buffer = clickBuffer(c, st.len, st.beats); s2.loop = true;
   st.gClick = c.createGain(); st.gClick.gain.value = $('click').getAttribute('aria-pressed') === 'true' ? 1 : 0;
   s2.connect(st.gClick).connect(c.destination);
@@ -742,6 +860,9 @@ function playLoop() {
 function stopLoop() {
   st.src.forEach(s => { try { s.stop(); } catch (e) {} });
   st.src = []; st.playing = false;
+  // Effekt-Kette ausklingen lassen, dann abbauen (Lo-Fi-Rauschen, LFOs)
+  const ch = fx.chain; fx.chain = null; fx.src = null;
+  if (ch) setTimeout(() => ch.dispose(), 4000);
   resetBtn();
 }
 function resetBtn() {
@@ -751,6 +872,40 @@ function resetBtn() {
   if (st.take) hint('Taster spielt den Loop, „Neu“ startet eine neue Aufnahme.'); else hint('');
   if (st.take) requestAnimationFrame(draw);
 }
+
+// ---------- Sound-Effekte (Extra-Funktion) ----------
+const fx = { id: 'pur', amt: 1, chain: null, src: null };
+try { fx.id = JSON.parse(localStorage.getItem('looper.fx')) || 'pur'; fx.amt = JSON.parse(localStorage.getItem('looper.fxAmt')) ?? 1; } catch (e) {}
+if (!LoopFx.PRESETS[fx.id]) fx.id = 'pur';
+function fxConnect(src) {
+  const c = ctx();
+  if (fx.chain) { fx.chain.dispose(); fx.chain = null; }
+  if (fx.src && fx.src !== src) { try { fx.src.disconnect(); } catch (e) {} }
+  fx.src = src;
+  if (!src) return;
+  try { src.disconnect(); } catch (e) {}
+  if (fx.id === 'pur') { src.connect(c.destination); return; }
+  const beat = st.take && st.beats ? st.len / st.take.sampleRate / st.beats : 0.5;
+  fx.chain = LoopFx.build(c, fx.id, beat, fx.amt);
+  fx.chain.output.connect(c.destination);
+  src.connect(fx.chain.input);
+}
+function fxUi() {
+  $('fx').innerHTML = Object.entries(LoopFx.PRESETS).map(([k, p]) => `<button class="opt" data-k="${k}" aria-pressed="${k === fx.id}">${p.name}</button>`).join('');
+  $('fxAmtRow').hidden = fx.id === 'pur';
+  $('fxAmt').value = fx.amt;
+}
+$('fx').onclick = e => {
+  const b = e.target.closest('[data-k]'); if (!b) return;
+  fx.id = b.dataset.k; try { localStorage.setItem('looper.fx', JSON.stringify(fx.id)); } catch (er) {}
+  fxUi(); if (st.playing && st.src[0]) fxConnect(st.src[0]);
+};
+let fxT = 0;
+$('fxAmt').oninput = e => {
+  fx.amt = +e.target.value; try { localStorage.setItem('looper.fxAmt', JSON.stringify(fx.amt)); } catch (er) {}
+  clearTimeout(fxT); fxT = setTimeout(() => { if (st.playing && st.src[0]) fxConnect(st.src[0]); }, 120);
+};
+fxUi();
 
 // ---------- Akkorde (Extra-Funktion) ----------
 let chordsOn = false, chordSegs = null, chordCur = -1;
