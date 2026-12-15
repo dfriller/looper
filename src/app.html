@@ -102,6 +102,11 @@ h2{font-size:17px;margin:22px 0 8px}
   <div class="fxrow" id="fx" role="group" aria-label="Sound-Effekt"></div>
   <label class="fxamt" id="fxAmtRow" hidden>Stärke<input type="range" id="fxAmt" min="0" max="1.5" step="0.01" value="1"></label>
 
+  <h2>Schlagzeug</h2>
+  <div class="fxrow" id="dr" role="group" aria-label="Schlagzeug-Stil"></div>
+  <label class="fxamt" id="drVolRow" hidden>Lautstärke<input type="range" id="drVol" min="0" max="1.5" step="0.01" value="0.9"></label>
+  <p class="note" id="drMsg" hidden style="margin-top:4px"></p>
+
   <h2 id="ch" hidden>Was hast du gemeint?</h2>
   <div class="cands" id="cands"></div>
 
@@ -114,6 +119,7 @@ h2{font-size:17px;margin:22px 0 8px}
 /*LOOPJS*/
 /*CHORDSJS*/
 /*FXJS*/
+/*DRUMSJS*/
 </script>
 <script>
 {
@@ -238,6 +244,7 @@ function playLoop() {
   s2.connect(st.gClick).connect(c.destination);
   const t = c.currentTime + 0.05; s1.start(t); s2.start(t);
   st.src = [s1, s2]; st.t0 = t; st.playing = true;
+  drumsStart();
   $('rec').classList.remove('idle'); $('rec').classList.add('play'); $('rec').textContent = '■'; $('rec').setAttribute('aria-label', 'Loop stoppen');
   hint('Loop läuft. Taster stoppt ihn, „Neu“ startet eine neue Aufnahme.');
   requestAnimationFrame(draw);
@@ -245,6 +252,7 @@ function playLoop() {
 function stopLoop() {
   st.src.forEach(s => { try { s.stop(); } catch (e) {} });
   st.src = []; st.playing = false;
+  drumsStop();
   // Effekt-Kette ausklingen lassen, dann abbauen (Lo-Fi-Rauschen, LFOs)
   const ch = fx.chain; fx.chain = null; fx.src = null;
   if (ch) setTimeout(() => ch.dispose(), 4000);
@@ -291,6 +299,66 @@ $('fxAmt').oninput = e => {
   clearTimeout(fxT); fxT = setTimeout(() => { if (st.playing && st.src[0]) fxConnect(st.src[0]); }, 120);
 };
 fxUi();
+
+// ---------- Schlagzeug (Extra-Funktion) ----------
+// Plant jeden Loop-Durchgang kurz vorher ein; Quellen werden gemerkt, damit Stopp/Wechsel sofort greift.
+const dr = { id: 'aus', vol: 0.9, kit: null, loading: null, bus: null, timer: 0, next: 0, srcs: [] };
+try { dr.id = JSON.parse(localStorage.getItem('looper.drums')) || 'aus'; dr.vol = JSON.parse(localStorage.getItem('looper.drVol')) ?? 0.9; } catch (e) {}
+if (dr.id !== 'aus' && !Drums.STYLES[dr.id]) dr.id = 'aus';
+function drMsg(t) { $('drMsg').textContent = t || ''; $('drMsg').hidden = !t; }
+function drumsKit() {
+  if (dr.kit) return Promise.resolve(dr.kit);
+  if (!dr.loading) {
+    drMsg('Lade Schlagzeug …');
+    dr.loading = Drums.loadKit(ctx(), 'samples/drums/').then(k => { dr.kit = k; drMsg(''); return k; })
+      .catch(e => { dr.loading = null; drMsg('Schlagzeug konnte nicht geladen werden. Bitte mit Internet nochmal versuchen.'); throw e; });
+  }
+  return dr.loading;
+}
+function drumsStop() {
+  clearInterval(dr.timer); dr.timer = 0;
+  dr.srcs.forEach(s => { try { s.stop(); } catch (e) {} }); dr.srcs = [];
+}
+async function drumsStart() {
+  drumsStop();
+  if (dr.id === 'aus' || !st.playing) return;
+  const c = ctx(), t0 = st.t0;
+  let kit; try { kit = await drumsKit(); } catch (e) { return; }
+  if (!st.playing || st.t0 !== t0 || dr.id === 'aus') return; // inzwischen gestoppt/gewechselt
+  if (!dr.bus) { dr.bus = Drums.makeBus(c, c.destination); }
+  dr.bus.master.gain.value = dr.vol;
+  const L = st.len / st.take.sampleRate, beat = L / st.beats;
+  // laufenden Durchgang ab jetzt mitspielen, dann jeden weiteren
+  let k = Math.max(0, Math.floor((c.currentTime - t0) / L));
+  const plan = () => {
+    while (t0 + k * L < c.currentTime + 1.0) {
+      dr.srcs = dr.srcs.filter(s => !s._done);
+      const track = [];
+      Drums.scheduleLoop(c, dr.bus, kit, dr.id, t0 + k * L, beat, st.beats, k, { track, notBefore: c.currentTime + 0.03 });
+      track.forEach(s => { s.onended = () => { s._done = true; }; });
+      dr.srcs.push(...track); k++;
+    }
+  };
+  plan(); dr.timer = setInterval(plan, 250);
+}
+function drUi() {
+  $('dr').innerHTML = [['aus', 'Aus'], ...Object.entries(Drums.STYLES).map(([k, p]) => [k, p.name])]
+    .map(([k, n]) => `<button class="opt" data-k="${k}" aria-pressed="${k === dr.id}">${n}</button>`).join('');
+  $('drVolRow').hidden = dr.id === 'aus';
+  $('drVol').value = dr.vol;
+}
+$('dr').onclick = e => {
+  const b = e.target.closest('[data-k]'); if (!b) return;
+  dr.id = b.dataset.k; try { localStorage.setItem('looper.drums', JSON.stringify(dr.id)); } catch (er) {}
+  drUi();
+  if (dr.id !== 'aus') drumsKit().catch(() => {});
+  if (st.playing) drumsStart(); else drumsStop();
+};
+$('drVol').oninput = e => {
+  dr.vol = +e.target.value; try { localStorage.setItem('looper.drVol', JSON.stringify(dr.vol)); } catch (er) {}
+  if (dr.bus) dr.bus.master.gain.value = dr.vol;
+};
+drUi();
 
 // ---------- Akkorde (Extra-Funktion) ----------
 let chordsOn = false, chordSegs = null, chordCur = -1;
