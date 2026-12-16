@@ -2,13 +2,29 @@
 (function (g) {
   // 16 Schritte pro Takt. X Akzent, x normal, o leise, g Ghost-Note
   const V = { X: 1, x: 0.78, o: 0.5, g: 0.22 };
+  // Je Stil drei Intensitäten: soft (Strophe/Teil A), mid (einzelner Loop), full (Refrain/Teil B)
+  // K Kick, S Snare, R Rimshot, H Hi-Hat zu, O Hi-Hat offen
   const STYLES = {
-    pop:     { name: 'Pop/Rock', K: 'X.......X.x.....', S: '....X.......X..g', H: 'X.o.x.o.X.o.x.o.',
-               swing: 0 },
-    ballade: { name: 'Ballade', K: 'X.........x.....', R: '....x.......x...', H: 'x.o.o.o.x.o.o.o.', soft: 0.72, swing: 0 },
-    funk:    { name: 'Funk', K: 'X.....x...x..x..', S: '....X..g.g..X..g', H: 'XoxoXoxoXoxoXoxo', swing: 0.04 },
-    shuffle: { name: 'Shuffle', K: 'X.......x.x.....', S: '....X.......X...', H: 'x.o.x.o.x.o.x.o.', swing: 0.33 },
-    bossa:   { name: 'Bossa', K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'o.o.o.o.o.o.o.o.', soft: 0.8, swing: 0 },
+    pop: { name: 'Pop/Rock', swing: 0,
+      soft: { K: 'X.......x.......', R: '....x.......x...', H: 'x.o.o.o.x.o.o.o.', level: 0.8 },
+      mid:  { K: 'X.......X.x.....', S: '....X.......X..g', H: 'X.o.x.o.X.o.x.o.', level: 1, openHat: 1 },
+      full: { K: 'X.....x.X.x...x.', S: '....X.......X...', H: 'X...X...X...X...', O: '..x...x...x...x.', level: 1.05 } },
+    ballade: { name: 'Ballade', swing: 0,
+      soft: { K: 'X...............', R: '....x.......x...', H: 'o...o...o...o...', level: 0.6 },
+      mid:  { K: 'X.........x.....', R: '....x.......x...', H: 'x.o.o.o.x.o.o.o.', level: 0.72 },
+      full: { K: 'X.........x.....', S: '....X.......X...', H: 'x.o.x.o.x.o.x.o.', level: 0.9 } },
+    funk: { name: 'Funk', swing: 0.04,
+      soft: { K: 'X.....x.........', S: '....x..g.g..x...', H: 'xoxoxoxoxoxoxoxo', level: 0.75 },
+      mid:  { K: 'X.....x...x..x..', S: '....X..g.g..X..g', H: 'XoxoXoxoXoxoXoxo', level: 1, openHat: 1 },
+      full: { K: 'X.....x...x..x.x', S: '....X..g.g..X.gg', H: 'XoxoXoxoXoxoXo.o', O: '..............x.', level: 1.05 } },
+    shuffle: { name: 'Shuffle', swing: 0.33, shuffle: 1,
+      soft: { K: 'X.......x.......', R: '....x.......x...', H: 'x.o.x.o.x.o.x.o.', level: 0.8 },
+      mid:  { K: 'X.......x.x.....', S: '....X.......X...', H: 'x.o.x.o.x.o.x.o.', level: 1 },
+      full: { K: 'X.....x.x.x.....', S: '....X.......X...', H: 'X.x.X.x.X.x.X.x.', level: 1.05 } },
+    bossa: { name: 'Bossa', swing: 0,
+      soft: { K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'o...o...o...o...', level: 0.65 },
+      mid:  { K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'o.o.o.o.o.o.o.o.', level: 0.8 },
+      full: { K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'x.o.x.o.x.o.x.o.', level: 0.95 } },
   };
   // Fill über die letzten zwei Schläge (Schritte 8–15), nur alle 8 Takte
   const FILL_LONG = { S: 'x.oxx.x.', T: '....x.x.', L: '.....x.x' }; // Schritte 8–15 (S/T/L verteilt)
@@ -65,6 +81,11 @@
       gn.gain.value = k.gain * (0.55 + 0.45 * vel) * Math.min(3, Math.pow(ref / s.pk, 0.35));
       src.connect(gn); src.start(t);
       if (opts.track) opts.track.push(src);
+      if (k.group === 'hh') {
+        const lo = bus.lastOpen;
+        if (lo && t > lo.t) { lo.gn.gain.setTargetAtTime(0, t, 0.012); bus.lastOpen = null; }
+        if (inst === 'O') bus.lastOpen = { gn, t };
+      }
       if (inst === 'K') kickClick(c, t, vel, gn, opts.track);
     }
     gn.connect(pan).connect(bus.input);
@@ -76,38 +97,39 @@
     o.connect(g2).connect(dest); o.start(t); o.stop(t + 0.03);
     if (track) track.push(o);
   }
-  // Plant einen Loop-Durchgang: t0 Start, beat Sekunden pro Schlag, beats Schläge im Loop
+  // Plant einen Loop-Durchgang: t0 Start, beat Sekunden pro Schlag, beats Schläge im Loop.
+  // opts.energy soft|mid|full; opts.fill/opts.crash true/false erzwingen Übergänge (sonst alle 8 Takte)
   function scheduleLoop(c, bus, kit, styleId, t0, beat, beats, loopIndex, opts = {}) {
-    const st = STYLES[styleId], soft = (st.soft || 1) * (opts.level || 1);
+    const sty = STYLES[styleId], pat = sty[opts.energy || 'mid'], lvl = pat.level * (opts.level || 1);
     const bars = Math.ceil(beats / 4), steps = beats * 4;
     // alle 8 Takte: Fill am Ende, Crash auf der nächsten Eins (kurze Loops zählen mit)
-    const bigFill = ((loopIndex + 1) * bars) % 8 === 0 || bars >= 8;
-    const crash = loopIndex > 0 && ((loopIndex * bars) % 8 === 0 || bars >= 8);
+    const bigFill = opts.fill ?? (((loopIndex + 1) * bars) % 8 === 0 || bars >= 8);
+    const crash = opts.crash ?? (loopIndex > 0 && ((loopIndex * bars) % 8 === 0 || bars >= 8));
+    const fillLvl = opts.energy === 'soft' ? 0.85 : 1;
     for (let s = 0; s < steps; s++) {
       const p = s % 16, fromEnd = steps - s; // Schritte bis Loopende
       const hits = [];
-      const inFillLong = opts.fills !== false && bigFill && fromEnd <= 8 && steps >= 16;
-      for (const inst of ['K', 'S', 'R', 'H']) {
-        const pat = st[inst]; if (!pat) continue;
-        let ch = pat[p];
-        if (inFillLong && inst !== 'K' && inst !== 'H') continue;
-        if (inFillLong && inst === 'H') ch = '.';
+      const inFill = bigFill && fromEnd <= 8 && steps >= 16;
+      for (const inst of ['K', 'S', 'R', 'H', 'O']) {
+        const row = pat[inst]; if (!row) continue;
+        let ch = row[p];
+        if (inFill && inst !== 'K') continue; // Fill ersetzt Snare/Rim/Hi-Hat
         if (ch !== '.') hits.push([inst, V[ch]]);
       }
-      if (inFillLong) { const q = 8 - fromEnd; for (const inst of ['S', 'T', 'L']) { const ch = FILL_LONG[inst][q]; if (ch && ch !== '.') hits.push([inst, V[ch]]); } }
-      if (s === 0 && crash) { const i = hits.findIndex(h => h[0] === 'H'); if (i >= 0) hits.splice(i, 1); hits.push(['C', 0.9]); }
-      // offene Hi-Hat ab und zu vor der Zwei/Vier (nur Pop/Funk)
-      if ((styleId === 'pop' || styleId === 'funk') && (p === 6 || p === 14) && !inFillLong && Math.random() < 0.18) {
+      if (inFill) { const q = 8 - fromEnd; for (const inst of ['S', 'T', 'L']) { const ch = FILL_LONG[inst][q]; if (ch && ch !== '.') hits.push([inst, V[ch] * fillLvl]); } }
+      if (s === 0 && crash) { const i = hits.findIndex(h => h[0] === 'H' || h[0] === 'R'); if (i >= 0) hits.splice(i, 1); hits.push(['C', opts.energy === 'full' ? 1 : 0.8]); if (!hits.some(h => h[0] === 'K')) hits.push(['K', 0.9]); }
+      // offene Hi-Hat ab und zu vor der Zwei/Vier (Pop/Funk, mittlere Intensität)
+      if (pat.openHat && (p === 6 || p === 14) && !inFill && Math.random() < 0.18) {
         const i = hits.findIndex(h => h[0] === 'H'); if (i >= 0) hits[i] = ['O', hits[i][1]];
       }
       // Swing: jede zweite Sechzehntel (bzw. Achtel bei Shuffle) nach hinten
       let off = 0;
-      if (st.swing) { if (styleId === 'shuffle') { if (p % 4 === 2) off = st.swing * beat * 0.5; } else if (p % 2 === 1) off = st.swing * beat * 0.25; }
+      if (sty.swing) { if (sty.shuffle) { if (p % 4 === 2) off = sty.swing * beat * 0.5; } else if (p % 2 === 1) off = sty.swing * beat * 0.25; }
       for (const [inst, v0] of hits) {
         const jit = (inst === 'K' || inst === 'S' ? 0.004 : 0.007) * gauss();
         const t = Math.max(t0, t0 + s * beat / 4 + off + jit + (inst === 'S' ? 0.004 : 0)); // Snare minimal laid back
         if (opts.notBefore && t < opts.notBefore) continue;
-        const vel = Math.max(0.08, Math.min(1, v0 * soft * (1 + 0.1 * gauss())));
+        const vel = Math.max(0.08, Math.min(1, v0 * lvl * (1 + 0.1 * gauss())));
         play(c, bus, kit, inst, t, vel, opts);
       }
     }

@@ -20,6 +20,7 @@
  --on-box:#eaf2ec;--mute:light-dark(#4e6a62,#93aba3);--rec:#ff5a4e;--loop:#9ee6c4;--line:rgba(234,242,236,.18)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
 main{max-width:560px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px 40px}
 h1{font-size:32px;line-height:1.05;margin:8px 0 4px;font-weight:800;letter-spacing:-.01em}
@@ -66,6 +67,19 @@ h2{font-size:17px;margin:22px 0 8px}
 .chords span.on{background:var(--loop);color:#0b2a22}
 .chords .wait{flex:1;color:#93aba3;font-weight:500}
 .opt{margin-top:12px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid light-dark(#b9cdc3,#2a4a42);background:light-dark(#fff,#132c26);color:var(--ink);font:600 15px Archivo,sans-serif;cursor:pointer}
+.tabs{display:flex;gap:6px;background:light-dark(#d6e3dc,#132c26);padding:4px;border-radius:999px;margin:0 0 12px}
+.tabs button{flex:1;min-height:44px;border:0;border-radius:999px;background:transparent;color:var(--ink);font:700 15px Archivo,sans-serif;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--box);color:var(--on-box)}
+.tabs button .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:6px;background:var(--loop);vertical-align:middle;visibility:hidden}
+.tabs button.has .dot{visibility:visible}
+.tabs button.queued{outline:2px dashed var(--loop);outline-offset:-4px}
+.song{margin-top:14px;padding:12px 14px;border-radius:16px;background:light-dark(#fff,#132c26)}
+.song .cnt{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:10px}
+.song .cnt span{display:inline-flex;align-items:center;gap:4px;font-weight:700}
+.song .cnt b{min-width:1.6em;text-align:center;font-size:18px}
+.song .step{width:44px;height:44px;border-radius:50%;border:1px solid light-dark(#b9cdc3,#2a4a42);background:transparent;color:var(--ink);font:700 18px Archivo,sans-serif;cursor:pointer}
+.song .opt{margin-top:0}
+.song .note{margin:8px 0 0}
 .fxrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .fxrow .opt{margin-top:0}
 .fxamt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;margin-top:6px;color:var(--mute);font-size:15px}
@@ -80,6 +94,10 @@ h2{font-size:17px;margin:22px 0 8px}
   <div id="vFree">
   <p class="sub">Spiel eine Phrase ein, gern zwei- oder dreimal hintereinander. Die App sucht den Loop, den du gemeint hast.</p>
 
+  <div class="tabs" role="tablist" aria-label="Teil">
+    <button role="tab" id="tabA" aria-selected="true">Teil A<span class="dot"></span></button>
+    <button role="tab" id="tabB" aria-selected="false">Teil B · Refrain<span class="dot"></span></button>
+  </div>
   <section class="pedal" aria-label="Looper">
     <div class="screen">
       <canvas id="wave"></canvas>
@@ -95,6 +113,14 @@ h2{font-size:17px;margin:22px 0 8px}
       <button class="s" id="dbl" disabled>×2</button>
       <button class="s" id="again" disabled>Neu</button>
     </div>
+  </section>
+  <section class="song" aria-label="Song">
+    <div class="cnt">
+      <span>A ×<button class="step" id="nAm" aria-label="A seltener">−</button><b id="nA">2</b><button class="step" id="nAp" aria-label="A öfter">+</button></span>
+      <span>B ×<button class="step" id="nBm" aria-label="B seltener">−</button><b id="nB">2</b><button class="step" id="nBp" aria-label="B öfter">+</button></span>
+    </div>
+    <button class="opt" id="songBtn" disabled>Song ▶</button>
+    <p class="note" id="songNote">Für einen Song: Nimm unter „Teil B“ einen zweiten Loop auf, zum Beispiel deinen Refrain. Dann spielt „Song“ A und B im Wechsel.</p>
   </section>
   <button class="opt" id="chordsBtn" aria-pressed="false">Akkorde anzeigen</button>
 
@@ -738,13 +764,29 @@ h2{font-size:17px;margin:22px 0 8px}
 (function (g) {
   // 16 Schritte pro Takt. X Akzent, x normal, o leise, g Ghost-Note
   const V = { X: 1, x: 0.78, o: 0.5, g: 0.22 };
+  // Je Stil drei Intensitäten: soft (Strophe/Teil A), mid (einzelner Loop), full (Refrain/Teil B)
+  // K Kick, S Snare, R Rimshot, H Hi-Hat zu, O Hi-Hat offen
   const STYLES = {
-    pop:     { name: 'Pop/Rock', K: 'X.......X.x.....', S: '....X.......X..g', H: 'X.o.x.o.X.o.x.o.',
-               swing: 0 },
-    ballade: { name: 'Ballade', K: 'X.........x.....', R: '....x.......x...', H: 'x.o.o.o.x.o.o.o.', soft: 0.72, swing: 0 },
-    funk:    { name: 'Funk', K: 'X.....x...x..x..', S: '....X..g.g..X..g', H: 'XoxoXoxoXoxoXoxo', swing: 0.04 },
-    shuffle: { name: 'Shuffle', K: 'X.......x.x.....', S: '....X.......X...', H: 'x.o.x.o.x.o.x.o.', swing: 0.33 },
-    bossa:   { name: 'Bossa', K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'o.o.o.o.o.o.o.o.', soft: 0.8, swing: 0 },
+    pop: { name: 'Pop/Rock', swing: 0,
+      soft: { K: 'X.......x.......', R: '....x.......x...', H: 'x.o.o.o.x.o.o.o.', level: 0.8 },
+      mid:  { K: 'X.......X.x.....', S: '....X.......X..g', H: 'X.o.x.o.X.o.x.o.', level: 1, openHat: 1 },
+      full: { K: 'X.....x.X.x...x.', S: '....X.......X...', H: 'X...X...X...X...', O: '..x...x...x...x.', level: 1.05 } },
+    ballade: { name: 'Ballade', swing: 0,
+      soft: { K: 'X...............', R: '....x.......x...', H: 'o...o...o...o...', level: 0.6 },
+      mid:  { K: 'X.........x.....', R: '....x.......x...', H: 'x.o.o.o.x.o.o.o.', level: 0.72 },
+      full: { K: 'X.........x.....', S: '....X.......X...', H: 'x.o.x.o.x.o.x.o.', level: 0.9 } },
+    funk: { name: 'Funk', swing: 0.04,
+      soft: { K: 'X.....x.........', S: '....x..g.g..x...', H: 'xoxoxoxoxoxoxoxo', level: 0.75 },
+      mid:  { K: 'X.....x...x..x..', S: '....X..g.g..X..g', H: 'XoxoXoxoXoxoXoxo', level: 1, openHat: 1 },
+      full: { K: 'X.....x...x..x.x', S: '....X..g.g..X.gg', H: 'XoxoXoxoXoxoXo.o', O: '..............x.', level: 1.05 } },
+    shuffle: { name: 'Shuffle', swing: 0.33, shuffle: 1,
+      soft: { K: 'X.......x.......', R: '....x.......x...', H: 'x.o.x.o.x.o.x.o.', level: 0.8 },
+      mid:  { K: 'X.......x.x.....', S: '....X.......X...', H: 'x.o.x.o.x.o.x.o.', level: 1 },
+      full: { K: 'X.....x.x.x.....', S: '....X.......X...', H: 'X.x.X.x.X.x.X.x.', level: 1.05 } },
+    bossa: { name: 'Bossa', swing: 0,
+      soft: { K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'o...o...o...o...', level: 0.65 },
+      mid:  { K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'o.o.o.o.o.o.o.o.', level: 0.8 },
+      full: { K: 'X..oX..oX..oX..o', R: 'x..x..x...x..x..', H: 'x.o.x.o.x.o.x.o.', level: 0.95 } },
   };
   // Fill über die letzten zwei Schläge (Schritte 8–15), nur alle 8 Takte
   const FILL_LONG = { S: 'x.oxx.x.', T: '....x.x.', L: '.....x.x' }; // Schritte 8–15 (S/T/L verteilt)
@@ -801,6 +843,11 @@ h2{font-size:17px;margin:22px 0 8px}
       gn.gain.value = k.gain * (0.55 + 0.45 * vel) * Math.min(3, Math.pow(ref / s.pk, 0.35));
       src.connect(gn); src.start(t);
       if (opts.track) opts.track.push(src);
+      if (k.group === 'hh') {
+        const lo = bus.lastOpen;
+        if (lo && t > lo.t) { lo.gn.gain.setTargetAtTime(0, t, 0.012); bus.lastOpen = null; }
+        if (inst === 'O') bus.lastOpen = { gn, t };
+      }
       if (inst === 'K') kickClick(c, t, vel, gn, opts.track);
     }
     gn.connect(pan).connect(bus.input);
@@ -812,38 +859,39 @@ h2{font-size:17px;margin:22px 0 8px}
     o.connect(g2).connect(dest); o.start(t); o.stop(t + 0.03);
     if (track) track.push(o);
   }
-  // Plant einen Loop-Durchgang: t0 Start, beat Sekunden pro Schlag, beats Schläge im Loop
+  // Plant einen Loop-Durchgang: t0 Start, beat Sekunden pro Schlag, beats Schläge im Loop.
+  // opts.energy soft|mid|full; opts.fill/opts.crash true/false erzwingen Übergänge (sonst alle 8 Takte)
   function scheduleLoop(c, bus, kit, styleId, t0, beat, beats, loopIndex, opts = {}) {
-    const st = STYLES[styleId], soft = (st.soft || 1) * (opts.level || 1);
+    const sty = STYLES[styleId], pat = sty[opts.energy || 'mid'], lvl = pat.level * (opts.level || 1);
     const bars = Math.ceil(beats / 4), steps = beats * 4;
     // alle 8 Takte: Fill am Ende, Crash auf der nächsten Eins (kurze Loops zählen mit)
-    const bigFill = ((loopIndex + 1) * bars) % 8 === 0 || bars >= 8;
-    const crash = loopIndex > 0 && ((loopIndex * bars) % 8 === 0 || bars >= 8);
+    const bigFill = opts.fill ?? (((loopIndex + 1) * bars) % 8 === 0 || bars >= 8);
+    const crash = opts.crash ?? (loopIndex > 0 && ((loopIndex * bars) % 8 === 0 || bars >= 8));
+    const fillLvl = opts.energy === 'soft' ? 0.85 : 1;
     for (let s = 0; s < steps; s++) {
       const p = s % 16, fromEnd = steps - s; // Schritte bis Loopende
       const hits = [];
-      const inFillLong = opts.fills !== false && bigFill && fromEnd <= 8 && steps >= 16;
-      for (const inst of ['K', 'S', 'R', 'H']) {
-        const pat = st[inst]; if (!pat) continue;
-        let ch = pat[p];
-        if (inFillLong && inst !== 'K' && inst !== 'H') continue;
-        if (inFillLong && inst === 'H') ch = '.';
+      const inFill = bigFill && fromEnd <= 8 && steps >= 16;
+      for (const inst of ['K', 'S', 'R', 'H', 'O']) {
+        const row = pat[inst]; if (!row) continue;
+        let ch = row[p];
+        if (inFill && inst !== 'K') continue; // Fill ersetzt Snare/Rim/Hi-Hat
         if (ch !== '.') hits.push([inst, V[ch]]);
       }
-      if (inFillLong) { const q = 8 - fromEnd; for (const inst of ['S', 'T', 'L']) { const ch = FILL_LONG[inst][q]; if (ch && ch !== '.') hits.push([inst, V[ch]]); } }
-      if (s === 0 && crash) { const i = hits.findIndex(h => h[0] === 'H'); if (i >= 0) hits.splice(i, 1); hits.push(['C', 0.9]); }
-      // offene Hi-Hat ab und zu vor der Zwei/Vier (nur Pop/Funk)
-      if ((styleId === 'pop' || styleId === 'funk') && (p === 6 || p === 14) && !inFillLong && Math.random() < 0.18) {
+      if (inFill) { const q = 8 - fromEnd; for (const inst of ['S', 'T', 'L']) { const ch = FILL_LONG[inst][q]; if (ch && ch !== '.') hits.push([inst, V[ch] * fillLvl]); } }
+      if (s === 0 && crash) { const i = hits.findIndex(h => h[0] === 'H' || h[0] === 'R'); if (i >= 0) hits.splice(i, 1); hits.push(['C', opts.energy === 'full' ? 1 : 0.8]); if (!hits.some(h => h[0] === 'K')) hits.push(['K', 0.9]); }
+      // offene Hi-Hat ab und zu vor der Zwei/Vier (Pop/Funk, mittlere Intensität)
+      if (pat.openHat && (p === 6 || p === 14) && !inFill && Math.random() < 0.18) {
         const i = hits.findIndex(h => h[0] === 'H'); if (i >= 0) hits[i] = ['O', hits[i][1]];
       }
       // Swing: jede zweite Sechzehntel (bzw. Achtel bei Shuffle) nach hinten
       let off = 0;
-      if (st.swing) { if (styleId === 'shuffle') { if (p % 4 === 2) off = st.swing * beat * 0.5; } else if (p % 2 === 1) off = st.swing * beat * 0.25; }
+      if (sty.swing) { if (sty.shuffle) { if (p % 4 === 2) off = sty.swing * beat * 0.5; } else if (p % 2 === 1) off = sty.swing * beat * 0.25; }
       for (const [inst, v0] of hits) {
         const jit = (inst === 'K' || inst === 'S' ? 0.004 : 0.007) * gauss();
         const t = Math.max(t0, t0 + s * beat / 4 + off + jit + (inst === 'S' ? 0.004 : 0)); // Snare minimal laid back
         if (opts.notBefore && t < opts.notBefore) continue;
-        const vel = Math.max(0.08, Math.min(1, v0 * soft * (1 + 0.1 * gauss())));
+        const vel = Math.max(0.08, Math.min(1, v0 * lvl * (1 + 0.1 * gauss())));
         play(c, bus, kit, inst, t, vel, opts);
       }
     }
@@ -855,7 +903,13 @@ h2{font-size:17px;margin:22px 0 8px}
 <script>
 {
 const $ = id => document.getElementById(id);
-const st = { ctx: null, take: null, mono: null, res: null, sel: 0, len: 0, start: 0, playing: false, src: [], gClick: null, t0: 0, rec: null, stream: null };
+const st = { ctx: null, take: null, mono: null, res: null, sel: 0, len: 0, start: 0, beats: 0, playing: false, gClick: null, rec: null, stream: null,
+  slot: 'A', slots: { A: {}, B: {} }, play: null };
+// Teil A / Teil B: die Felder des angezeigten Teils liegen in st, die des anderen in st.slots
+const SLOT_KEYS = ['take', 'mono', 'res', 'sel', 'start', 'len', 'beats'];
+function saveSlot() { const o = st.slots[st.slot]; SLOT_KEYS.forEach(k => { o[k] = st[k]; }); }
+function loadSlot(k) { const o = st.slots[k]; SLOT_KEYS.forEach(f => { st[f] = o[f] ?? (f === 'sel' || f === 'start' || f === 'len' || f === 'beats' ? 0 : null); }); }
+function slotData(k) { if (k === st.slot) saveSlot(); return st.slots[k]; }
 
 function ctx() {
   if (!st.ctx) st.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -943,7 +997,8 @@ function pick(i) {
   document.querySelectorAll('.cand').forEach(b => b.setAttribute('aria-pressed', b.dataset.i == i));
   updateReadout(); updateChords();
   ['click', 'half', 'dbl', 'again'].forEach(id => $(id).disabled = false);
-  playLoop();
+  tabsUi(); songUi();
+  restart();
 }
 function updateReadout() {
   const sr = st.take.sampleRate, s = st.len / sr;
@@ -962,40 +1017,152 @@ function clickBuffer(c, len, beats) {
   }
   return b;
 }
-function playLoop() {
+// Wiedergabe als Planer: jeder Durchgang wird kurz vorher eingeplant (Loop, Klick, Schlagzeug).
+// mode 'loop': der gewählte Teil wiederholt sich (Wechsel per Reiter am Durchgangsende)
+// mode 'song': A × nA, B × nB im Wechsel
+const song = { nA: 2, nB: 2 };
+try { const v = JSON.parse(localStorage.getItem('looper.song')); if (v) { song.nA = v.nA || 2; song.nB = v.nB || 2; } } catch (e) {}
+function loopBuffers(k) {
+  const o = slotData(k), c = ctx();
+  if (!o.take) return null;
+  const key = o.start + ':' + o.len + ':' + o.beats;
+  if (o.bufKey !== key) {
+    const tk = o.take, chs = []; for (let i = 0; i < tk.numberOfChannels; i++) chs.push(tk.getChannelData(i));
+    const lb = c.createBuffer(chs.length, o.len, tk.sampleRate);
+    LoopDetect.renderLoop(chs, o.start, o.len, tk.sampleRate).forEach((d, i) => lb.copyToChannel(d, i));
+    o.lb = lb; o.cb = clickBuffer(c, o.len, o.beats); o.bufKey = key;
+  }
+  return { lb: o.lb, cb: o.cb, L: o.len / o.take.sampleRate, beats: o.beats };
+}
+function songOrder() { return Array(song.nA).fill('A').concat(Array(song.nB).fill('B')); }
+function slotAt(P, i) {
+  if (P.mode !== 'song') return P.loopSlot;
+  const n = song.nA + song.nB;
+  return songOrder()[(((i - P.base) % n) + n) % n];
+}
+function play(mode) {
   stopLoop();
-  const c = ctx(), tk = st.take;
-  const chs = []; for (let k = 0; k < tk.numberOfChannels; k++) chs.push(tk.getChannelData(k));
-  const rendered = LoopDetect.renderLoop(chs, st.start, st.len, tk.sampleRate);
-  const lb = c.createBuffer(chs.length, st.len, tk.sampleRate);
-  rendered.forEach((d, k) => lb.copyToChannel(d, k));
-  const s1 = c.createBufferSource(); s1.buffer = lb; s1.loop = true; fxConnect(s1);
-  const s2 = c.createBufferSource(); s2.buffer = clickBuffer(c, st.len, st.beats); s2.loop = true;
+  const c = ctx();
+  const P = st.play = { mode, loopSlot: st.slot, base: 0, passes: [], i: 0, next: c.currentTime + 0.06, timer: 0, srcs: [], cur: -1 };
+  P.bus = c.createGain(); fxConnect(P.bus);
   st.gClick = c.createGain(); st.gClick.gain.value = $('click').getAttribute('aria-pressed') === 'true' ? 1 : 0;
-  s2.connect(st.gClick).connect(c.destination);
-  const t = c.currentTime + 0.05; s1.start(t); s2.start(t);
-  st.src = [s1, s2]; st.t0 = t; st.playing = true;
-  drumsStart();
-  $('rec').classList.remove('idle'); $('rec').classList.add('play'); $('rec').textContent = '■'; $('rec').setAttribute('aria-label', 'Loop stoppen');
-  hint('Loop läuft. Taster stoppt ihn, „Neu“ startet eine neue Aufnahme.');
-  requestAnimationFrame(draw);
+  st.gClick.connect(c.destination);
+  st.playing = true;
+  plan(); P.timer = setInterval(plan, 200);
+  $('rec').classList.remove('idle'); $('rec').classList.add('play'); $('rec').textContent = '■'; $('rec').setAttribute('aria-label', 'Stoppen');
+  hint(mode === 'song' ? 'Song läuft.' : 'Loop läuft. Taster stoppt ihn, „Neu“ startet eine neue Aufnahme.');
+  songUi(); requestAnimationFrame(draw);
+}
+function plan() {
+  const P = st.play, c = st.ctx; if (!P) return;
+  while (P.next < c.currentTime + 1.0) {
+    const slot = slotAt(P, P.i), B = loopBuffers(slot);
+    if (!B) { stopLoop(); return; }
+    const t = P.next, s1 = c.createBufferSource(), s2 = c.createBufferSource();
+    s1.buffer = B.lb; s1.connect(P.bus); s1.start(t);
+    s2.buffer = B.cb; s2.connect(st.gClick); s2.start(t);
+    const prev = P.passes[P.passes.length - 1];
+    const pass = { i: P.i, t, L: B.L, beats: B.beats, slot, srcs: [s1, s2], drSrcs: [], prevSlot: prev ? prev.slot : null };
+    // Durchgänge im selben Teil zählen (für Fills alle 8 Takte)
+    pass.inSec = prev && prev.slot === slot ? prev.inSec + 1 : 0;
+    P.passes.push(pass); P.i++; P.next = t + B.L;
+    drumsForPass(pass, 0);
+    P.passes = P.passes.filter(q => q.t + q.L > c.currentTime - 1);
+  }
+}
+// Wechsel im Loop-Modus: ab dem nächsten noch nicht laufenden Durchgang neu planen
+function replanFrom(now) {
+  const P = st.play; if (!P) return;
+  const keep = [], drop = [];
+  P.passes.forEach(q => (q.t > now + 0.05 ? drop : keep).push(q));
+  drop.forEach(q => { q.srcs.concat(q.drSrcs).forEach(x => { try { x.stop(); } catch (e) {} }); });
+  P.passes = keep;
+  if (drop.length) { P.i = drop[0].i; P.next = drop[0].t; }
+  const cur = keep[keep.length - 1];
+  if (cur) redoDrums(cur); // laufender Durchgang: Fill ans Ende, wenn der Teil wechselt
+  plan();
 }
 function stopLoop() {
-  st.src.forEach(s => { try { s.stop(); } catch (e) {} });
-  st.src = []; st.playing = false;
-  drumsStop();
-  // Effekt-Kette ausklingen lassen, dann abbauen (Lo-Fi-Rauschen, LFOs)
-  const ch = fx.chain; fx.chain = null; fx.src = null;
-  if (ch) setTimeout(() => ch.dispose(), 4000);
+  const P = st.play;
+  if (P) {
+    clearInterval(P.timer);
+    P.passes.forEach(q => q.srcs.concat(q.drSrcs).forEach(x => { try { x.stop(); } catch (e) {} }));
+    // Effekt-Kette ausklingen lassen, dann abbauen (Lo-Fi-Rauschen, LFOs)
+    const ch = fx.chain; fx.chain = null; fx.src = null;
+    if (ch) setTimeout(() => ch.dispose(), 4000);
+    st.play = null;
+  }
+  st.playing = false;
+  tabsUi(); songUi();
   resetBtn();
+}
+function curPass() {
+  const P = st.play; if (!P) return null;
+  const now = st.ctx.currentTime;
+  return P.passes.find(q => now >= q.t && now < q.t + q.L) || null;
 }
 function resetBtn() {
   const b = $('rec'); b.classList.remove('play', 'on');
   b.textContent = st.take ? '▶' : 'REC'; b.classList.toggle('idle', !!st.take);
   b.setAttribute('aria-label', st.take ? 'Loop abspielen' : 'Aufnahme starten');
-  if (st.take) hint('Taster spielt den Loop, „Neu“ startet eine neue Aufnahme.'); else hint('');
-  if (st.take) requestAnimationFrame(draw);
+  if (st.take) hint('Taster spielt den Loop, „Neu“ startet eine neue Aufnahme.'); else hint(st.slot === 'B' ? 'Nimm hier den zweiten Teil auf, zum Beispiel deinen Refrain.' : '');
+  requestAnimationFrame(draw);
 }
+
+// ---------- Teile und Song ----------
+function showSlot(k) {
+  if (k === st.slot) return;
+  saveSlot(); st.slot = k; loadSlot(k);
+  if (st.res) { renderCands(); updateReadout(); } else { $('cands').innerHTML = ''; $('ch').hidden = true; $('rd1').textContent = '–'; $('rd2').textContent = ''; }
+  ['click', 'half', 'dbl', 'again'].forEach(id => $(id).disabled = !st.take);
+  if (!st.take) $('click').disabled = true;
+  msg(st.take ? '' : (k === 'B' ? 'Teil B ist noch leer. Tippe auf Aufnahme.' : 'Tippe auf Aufnahme und spiel los.'));
+  updateChords(); tabsUi();
+  if (!st.playing) resetBtn(); else requestAnimationFrame(draw);
+}
+function tabsUi() {
+  for (const k of ['A', 'B']) {
+    const b = $('tab' + k), o = k === st.slot ? st : st.slots[k];
+    b.setAttribute('aria-selected', k === st.slot);
+    b.classList.toggle('has', !!o.take);
+    b.classList.toggle('queued', !!(st.play && st.play.mode === 'loop' && st.play.loopSlot === k && (curPass() || {}).slot !== k));
+  }
+}
+function selectTab(k) {
+  if (st.rec) return;
+  const P = st.play, o = k === st.slot ? st : st.slots[k];
+  if (P && P.mode === 'loop' && o.take && k !== P.loopSlot) {
+    // wie am Pedal: Wechsel am Ende des laufenden Durchgangs, mit Fill
+    P.loopSlot = k; replanFrom(st.ctx.currentTime); tabsUi(); return;
+  }
+  if (P && P.mode === 'loop' && !o.take) stopLoop();
+  showSlot(k);
+}
+function songUi() {
+  $('nA').textContent = song.nA; $('nB').textContent = song.nB;
+  const ok = !!slotData('A').take && !!slotData('B').take, on = !!(st.play && st.play.mode === 'song');
+  $('songBtn').disabled = !ok && !on;
+  $('songBtn').textContent = on ? 'Song ■' : 'Song ▶';
+  $('songBtn').setAttribute('aria-pressed', on);
+  $('songNote').hidden = ok;
+}
+function setCount(k, d) {
+  song[k] = Math.max(1, Math.min(8, song[k] + d));
+  try { localStorage.setItem('looper.song', JSON.stringify(song)); } catch (e) {}
+  songUi();
+  // laufender Song: den laufenden Durchgang in die neue Folge einordnen, ab dem nächsten neu planen
+  const P = st.play, cur = curPass();
+  if (P && P.mode === 'song' && cur) {
+    const j = cur.slot === 'A' ? Math.min(cur.inSec, song.nA - 1) : song.nA + Math.min(cur.inSec, song.nB - 1);
+    P.base = cur.i - j;
+    replanFrom(st.ctx.currentTime);
+  }
+}
+$('tabA').onclick = () => selectTab('A');
+$('tabB').onclick = () => selectTab('B');
+$('nAm').onclick = () => setCount('nA', -1); $('nAp').onclick = () => setCount('nA', 1);
+$('nBm').onclick = () => setCount('nB', -1); $('nBp').onclick = () => setCount('nB', 1);
+$('songBtn').onclick = () => { if (st.play && st.play.mode === 'song') stopLoop(); else { saveSlot(); play('song'); } };
 
 // ---------- Sound-Effekte (Extra-Funktion) ----------
 const fx = { id: 'pur', amt: 1, chain: null, src: null };
@@ -1022,18 +1189,18 @@ function fxUi() {
 $('fx').onclick = e => {
   const b = e.target.closest('[data-k]'); if (!b) return;
   fx.id = b.dataset.k; try { localStorage.setItem('looper.fx', JSON.stringify(fx.id)); } catch (er) {}
-  fxUi(); if (st.playing && st.src[0]) fxConnect(st.src[0]);
+  fxUi(); if (st.play) fxConnect(st.play.bus);
 };
 let fxT = 0;
 $('fxAmt').oninput = e => {
   fx.amt = +e.target.value; try { localStorage.setItem('looper.fxAmt', JSON.stringify(fx.amt)); } catch (er) {}
-  clearTimeout(fxT); fxT = setTimeout(() => { if (st.playing && st.src[0]) fxConnect(st.src[0]); }, 120);
+  clearTimeout(fxT); fxT = setTimeout(() => { if (st.play) fxConnect(st.play.bus); }, 120);
 };
 fxUi();
 
 // ---------- Schlagzeug (Extra-Funktion) ----------
 // Plant jeden Loop-Durchgang kurz vorher ein; Quellen werden gemerkt, damit Stopp/Wechsel sofort greift.
-const dr = { id: 'aus', vol: 0.9, kit: null, loading: null, bus: null, timer: 0, next: 0, srcs: [] };
+const dr = { id: 'aus', vol: 0.9, kit: null, loading: null, bus: null };
 try { dr.id = JSON.parse(localStorage.getItem('looper.drums')) || 'aus'; dr.vol = JSON.parse(localStorage.getItem('looper.drVol')) ?? 0.9; } catch (e) {}
 if (dr.id !== 'aus' && !Drums.STYLES[dr.id]) dr.id = 'aus';
 function drMsg(t) { $('drMsg').textContent = t || ''; $('drMsg').hidden = !t; }
@@ -1046,32 +1213,29 @@ function drumsKit() {
   }
   return dr.loading;
 }
-function drumsStop() {
-  clearInterval(dr.timer); dr.timer = 0;
-  dr.srcs.forEach(s => { try { s.stop(); } catch (e) {} }); dr.srcs = [];
-}
-async function drumsStart() {
-  drumsStop();
-  if (dr.id === 'aus' || !st.playing) return;
-  const c = ctx(), t0 = st.t0;
-  let kit; try { kit = await drumsKit(); } catch (e) { return; }
-  if (!st.playing || st.t0 !== t0 || dr.id === 'aus') return; // inzwischen gestoppt/gewechselt
-  if (!dr.bus) { dr.bus = Drums.makeBus(c, c.destination); }
+// Schlagzeug für einen Durchgang einplanen: A sanft, B mit Druck; Fill vor jedem Teilwechsel, Crash danach
+function drumsForPass(q, notBefore) {
+  if (dr.id === 'aus') return;
+  if (!dr.kit) { drumsKit().then(() => { if (st.play && st.play.passes.includes(q)) redoDrums(q); }).catch(() => {}); return; }
+  const c = ctx(), P = st.play;
+  if (!dr.bus) dr.bus = Drums.makeBus(c, c.destination);
   dr.bus.master.gain.value = dr.vol;
-  const L = st.len / st.take.sampleRate, beat = L / st.beats;
-  // laufenden Durchgang ab jetzt mitspielen, dann jeden weiteren
-  let k = Math.max(0, Math.floor((c.currentTime - t0) / L));
-  const plan = () => {
-    while (t0 + k * L < c.currentTime + 1.0) {
-      dr.srcs = dr.srcs.filter(s => !s._done);
-      const track = [];
-      Drums.scheduleLoop(c, dr.bus, kit, dr.id, t0 + k * L, beat, st.beats, k, { track, notBefore: c.currentTime + 0.03 });
-      track.forEach(s => { s.onended = () => { s._done = true; }; });
-      dr.srcs.push(...track); k++;
-    }
-  };
-  plan(); dr.timer = setInterval(plan, 250);
+  const hasB = !!slotData('B').take;
+  const energy = q.slot === 'B' ? 'full' : (P.mode === 'song' || hasB ? 'soft' : 'mid');
+  const nextSlot = slotAt(P, q.i + 1);
+  const change = nextSlot !== q.slot, came = q.prevSlot && q.prevSlot !== q.slot;
+  const track = [];
+  Drums.scheduleLoop(c, dr.bus, dr.kit, dr.id, q.t, q.L / q.beats, q.beats, q.inSec, {
+    track, energy, notBefore: Math.max(notBefore || 0, c.currentTime + 0.02),
+    fill: change ? true : undefined, crash: came ? true : undefined,
+  });
+  q.drSrcs.push(...track);
 }
+function redoDrums(q) {
+  q.drSrcs.forEach(x => { try { x.stop(); } catch (e) {} }); q.drSrcs = [];
+  drumsForPass(q, ctx().currentTime + 0.03);
+}
+function drumsRefresh() { if (st.play) st.play.passes.forEach(q => { if (q.t + q.L > st.ctx.currentTime) redoDrums(q); }); }
 function drUi() {
   $('dr').innerHTML = [['aus', 'Aus'], ...Object.entries(Drums.STYLES).map(([k, p]) => [k, p.name])]
     .map(([k, n]) => `<button class="opt" data-k="${k}" aria-pressed="${k === dr.id}">${n}</button>`).join('');
@@ -1083,7 +1247,8 @@ $('dr').onclick = e => {
   dr.id = b.dataset.k; try { localStorage.setItem('looper.drums', JSON.stringify(dr.id)); } catch (er) {}
   drUi();
   if (dr.id !== 'aus') drumsKit().catch(() => {});
-  if (st.playing) drumsStart(); else drumsStop();
+  if (dr.id === 'aus' && st.play) st.play.passes.forEach(q => { q.drSrcs.forEach(x => { try { x.stop(); } catch (e) {} }); q.drSrcs = []; });
+  else drumsRefresh();
 };
 $('drVol').oninput = e => {
   dr.vol = +e.target.value; try { localStorage.setItem('looper.drVol', JSON.stringify(dr.vol)); } catch (er) {}
@@ -1150,10 +1315,18 @@ function draw() {
     g.fillRect(xx, 0, Math.max(1, devicePixelRatio), k % 4 === 0 ? H : H * 0.12);
   }
   if (st.playing) {
-    const lenS = st.len / st.take.sampleRate;
-    const p = Math.max(0, (st.ctx.currentTime - st.t0) % lenS) / lenS;
-    g.fillStyle = '#ff5a4e'; g.fillRect(a + p * (b - a), 0, 2 * devicePixelRatio, H);
-    markChord(Math.floor(p * st.beats));
+    const q = curPass();
+    if (q && q.i !== st.play.cur) { // neuer Durchgang: Ansicht folgt dem spielenden Teil
+      st.play.cur = q.i;
+      if (st.play.mode === 'song') hint(`Song: Teil ${q.slot} · ${q.inSec + 1}/${q.slot === 'A' ? song.nA : song.nB}`);
+      if (q.slot !== st.slot) { showSlot(q.slot); return; }
+      tabsUi();
+    }
+    if (q && q.slot === st.slot) {
+      const p = Math.max(0, Math.min(1, (st.ctx.currentTime - q.t) / q.L));
+      g.fillStyle = '#ff5a4e'; g.fillRect(a + p * (b - a), 0, 2 * devicePixelRatio, H);
+      markChord(Math.floor(p * st.beats));
+    }
     requestAnimationFrame(draw);
   }
 }
@@ -1162,10 +1335,10 @@ function draw() {
 $('rec').onclick = () => {
   if (st.rec) return stopRec();
   if (st.playing) return stopLoop();
-  if (st.take) return playLoop();
+  if (st.take) { saveSlot(); return play('loop'); }
   startRec();
 };
-$('again').onclick = () => { stopLoop(); st.take = st.mono = st.res = null; updateChords(); $('cands').innerHTML = ''; $('ch').hidden = true; ['click','half','dbl','again'].forEach(id => $(id).disabled = true); $('rd1').textContent = '–'; $('rd2').textContent = ''; resetBtn(); draw(); startRec(); };
+$('again').onclick = () => { stopLoop(); st.take = st.mono = st.res = null; saveSlot(); tabsUi(); songUi(); updateChords(); $('cands').innerHTML = ''; $('ch').hidden = true; ['click','half','dbl','again'].forEach(id => $(id).disabled = true); $('rd1').textContent = '–'; $('rd2').textContent = ''; resetBtn(); draw(); startRec(); };
 $('click').onclick = () => {
   const on = $('click').getAttribute('aria-pressed') !== 'true';
   $('click').setAttribute('aria-pressed', on);
@@ -1174,8 +1347,10 @@ $('click').onclick = () => {
 function manual(f) {
   st.len = Math.round(st.len * f); st.beats = Math.max(1, Math.round(st.beats * f));
   document.querySelectorAll('.cand').forEach(b => b.setAttribute('aria-pressed', false));
-  updateReadout(); updateChords(); playLoop();
+  updateReadout(); updateChords(); restart();
 }
+// nach einer Änderung am Loop: Song läuft weiter als Song, sonst Loop des angezeigten Teils
+function restart() { saveSlot(); play(st.play && st.play.mode === 'song' ? 'song' : 'loop'); }
 $('half').onclick = () => manual(0.5);
 $('dbl').onclick = () => manual(2);
 $('cands').onclick = e => { const b = e.target.closest('.cand'); if (b) pick(+b.dataset.i); };
@@ -1186,6 +1361,7 @@ $('file').onchange = async e => {
   e.target.value = '';
 };
 new ResizeObserver(() => st.take && !st.playing && draw()).observe($('wave'));
+tabsUi(); songUi();
 }
 </script>
 </body>
