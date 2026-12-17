@@ -467,14 +467,13 @@ function drumsForPass(q, notBefore) {
   const c = ctx(), P = st.play;
   if (!dr.bus) dr.bus = Drums.makeBus(c, c.destination);
   dr.bus.master.gain.value = dr.vol;
-  const hasB = !!slotData('B').take;
-  const energy = q.slot === 'B' ? 'full' : (P.mode === 'song' || hasB ? 'soft' : 'mid');
+  const energy = q.slot === 'B' ? 'full' : 'soft'; // A immer schlicht, B derselbe Beat mit etwas mehr
   const nextSlot = slotAt(P, q.i + 1);
   const change = nextSlot !== q.slot, came = q.prevSlot && q.prevSlot !== q.slot;
   const track = [];
   Drums.scheduleLoop(c, dr.bus, dr.kit, dr.id, q.t, q.L / q.beats, q.beats, q.inSec, {
     track, energy, notBefore: Math.max(notBefore || 0, c.currentTime + 0.02),
-    fill: change ? true : undefined, crash: came ? true : undefined,
+    fill: change, crash: !!came,
   });
   q.drSrcs.push(...track);
 }
