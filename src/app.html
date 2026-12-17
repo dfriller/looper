@@ -27,7 +27,14 @@ h1{font-size:32px;line-height:1.05;margin:8px 0 4px;font-weight:800;letter-spaci
 .sub{color:var(--mute);margin:0 0 16px;font-size:15px}
 .pedal{background:var(--box);color:var(--on-box);border-radius:22px;padding:16px;box-shadow:0 1px 0 rgba(255,255,255,.08) inset,0 18px 40px -18px rgba(0,0,0,.55)}
 .screen{position:relative;height:150px;border-radius:12px;background:#07160f;overflow:hidden;border:1px solid var(--line)}
-.screen canvas{position:absolute;inset:0;width:100%;height:100%}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.edit{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.edit .ed{display:inline-flex;align-items:center;gap:6px}
+.edit .lbl{color:#93aba3;font-size:14px;min-width:0}
+.edit button.sm{min-width:44px;padding:0 12px;font-size:18px}
+.edit input{width:4.6em;min-height:44px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--on-box);font:700 17px Archivo,sans-serif;text-align:center}
+.edit b{min-width:1.8em;text-align:center;font-size:17px}
+.edit .tip{flex-basis:100%;color:#93aba3;font-size:13px;margin:0}
 .screen .msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:#93aba3;font-size:15px}
 .readout{display:flex;justify-content:space-between;gap:8px;margin:10px 2px 0;font-size:15px;font-variant-numeric:tabular-nums}
 .readout b{font-size:20px}
@@ -112,6 +119,12 @@ h2{font-size:17px;margin:22px 0 8px}
       <button class="s" id="half" disabled>½</button>
       <button class="s" id="dbl" disabled>×2</button>
       <button class="s" id="again" disabled>Neu</button>
+    </div>
+    <div class="edit" id="edit" hidden>
+      <span class="ed"><span class="lbl">BPM</span><button class="s sm" id="bpmM" aria-label="Langsamer: Loop länger">−</button><input id="bpm" inputmode="decimal" aria-label="Tempo in BPM"><button class="s sm" id="bpmP" aria-label="Schneller: Loop kürzer">+</button></span>
+      <span class="ed"><span class="lbl">Schläge</span><button class="s sm" id="btM" aria-label="Ein Schlag weniger">−</button><b id="bt">–</b><button class="s sm" id="btP" aria-label="Ein Schlag mehr">+</button></span>
+      <button class="s" id="snap" aria-pressed="true">Einrasten</button>
+      <p class="tip">Anfang und Ende kannst du oben in der Wellenform an den Griffen verschieben.</p>
     </div>
   </section>
   <section class="song" aria-label="Song">
@@ -250,7 +263,11 @@ function pick(i) {
 function updateReadout() {
   const sr = st.take.sampleRate, s = st.len / sr;
   $('rd1').innerHTML = '<b>' + fmt(s) + '</b> · ' + st.beats + ' Schläge';
-  $('rd2').textContent = Math.round(60 * st.beats / s) + ' BPM';
+  const bpm = 60 * st.beats / s;
+  $('rd2').textContent = (Math.abs(bpm - Math.round(bpm)) < 0.05 ? Math.round(bpm) : bpm.toFixed(1).replace('.', ',')) + ' BPM';
+  if (document.activeElement !== $('bpm')) $('bpm').value = bpm.toFixed(1).replace('.', ',');
+  $('bt').textContent = st.beats;
+  $('edit').hidden = false;
   $('dbl').disabled = st.start + 2 * st.len > st.take.length;
   $('half').disabled = st.len / st.take.sampleRate < 0.6;
 }
@@ -362,6 +379,7 @@ function showSlot(k) {
   saveSlot(); st.slot = k; loadSlot(k);
   if (st.res) { renderCands(); updateReadout(); } else { $('cands').innerHTML = ''; $('ch').hidden = true; $('rd1').textContent = '–'; $('rd2').textContent = ''; }
   ['click', 'half', 'dbl', 'again'].forEach(id => $(id).disabled = !st.take);
+  $('edit').hidden = !st.take;
   if (!st.take) $('click').disabled = true;
   msg(st.take ? '' : (k === 'B' ? 'Teil B ist noch leer. Tippe auf Aufnahme.' : 'Tippe auf Aufnahme und spiel los.'));
   updateChords(); tabsUi();
@@ -541,8 +559,8 @@ function draw() {
   const cv = $('wave'), g = cv.getContext('2d');
   const W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = cv.clientHeight * devicePixelRatio;
   if (!st.mono) return;
-  const x = st.mono, n = x.length, spp = n / W;
-  const a = st.start / spp, b = (st.start + st.len) / spp;
+  const x = st.mono, n = x.length, spp = n / W, dg = st.drag;
+  const a = (dg ? dg.s : st.start) / spp, b = (dg ? dg.e : st.start + st.len) / spp;
   g.clearRect(0, 0, W, H);
   g.fillStyle = 'rgba(158,230,196,.13)'; g.fillRect(a, 0, b - a, H);
   let pk = 0; for (let i = 0; i < n; i += 64) pk = Math.max(pk, Math.abs(x[i]));
@@ -555,10 +573,38 @@ function draw() {
     g.fillRect(px, y1, 1, Math.max(1, y2 - y1));
   }
   // Schläge
-  for (let k = 0; k <= st.beats; k++) {
+  for (let k = 0; k <= st.beats && !dg; k++) {
     const xx = a + k * (b - a) / st.beats;
     g.fillStyle = k % 4 === 0 ? 'rgba(234,242,236,.7)' : 'rgba(234,242,236,.25)';
     g.fillRect(xx, 0, Math.max(1, devicePixelRatio), k % 4 === 0 ? H : H * 0.12);
+  }
+  // Griffe an Anfang und Ende
+  const dpr = devicePixelRatio;
+  for (const [xx, w] of [[a, 's'], [b, 'e']]) {
+    const on = dg && dg.which === w;
+    g.fillStyle = on ? '#ffffff' : '#9ee6c4';
+    g.fillRect(xx - dpr, 0, 2 * dpr, H);
+    const gw = 14 * dpr, gh = 30 * dpr, gx = w === 's' ? xx - dpr : xx + dpr - gw, gy = H - gh - 4 * dpr;
+    g.beginPath(); g.roundRect ? g.roundRect(gx, gy, gw, gh, 4 * dpr) : g.rect(gx, gy, gw, gh); g.fill();
+    g.fillStyle = '#0b2a22'; for (let k = -1; k <= 1; k++) g.fillRect(gx + gw / 2 - 3 * dpr, gy + gh / 2 + k * 5 * dpr, 6 * dpr, dpr);
+  }
+  // Lupe beim Ziehen: ±120 ms um den Griff, groß
+  if (dg) {
+    const sr = st.take.sampleRate, c0 = dg.which === 's' ? dg.s : dg.e, half = 0.12 * sr;
+    const lw = Math.min(W * 0.46, 240 * dpr), lh = H * 0.62, lx = (dg.which === 's' ? a : b) < W / 2 ? W - lw - 6 * dpr : 6 * dpr, ly = 6 * dpr;
+    g.fillStyle = 'rgba(7,22,15,.94)'; g.fillRect(lx, ly, lw, lh);
+    g.strokeStyle = 'rgba(234,242,236,.5)'; g.lineWidth = dpr; g.strokeRect(lx, ly, lw, lh);
+    const s0 = c0 - half, sp = 2 * half / lw;
+    let lp = 0; for (let i = Math.max(0, Math.floor(s0)); i < Math.min(n, s0 + 2 * half); i += 8) lp = Math.max(lp, Math.abs(x[i]));
+    for (let px = 0; px < lw; px++) {
+      let lo = 0, hi = 0;
+      for (let i = Math.max(0, Math.floor(s0 + px * sp)), e = Math.min(n, Math.floor(s0 + (px + 1) * sp)); i < e; i++) { const v = x[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      const inL = (dg.which === 's') === (px >= lw / 2);
+      g.fillStyle = inL ? '#9ee6c4' : 'rgba(234,242,236,.35)';
+      const y1 = ly + lh / 2 - hi / (lp || 1) * lh * 0.45, y2 = ly + lh / 2 - lo / (lp || 1) * lh * 0.45;
+      g.fillRect(lx + px, y1, 1, Math.max(1, y2 - y1));
+    }
+    g.fillStyle = '#ffffff'; g.fillRect(lx + lw / 2 - dpr, ly, 2 * dpr, lh);
   }
   if (st.playing) {
     const q = curPass();
@@ -584,7 +630,7 @@ $('rec').onclick = () => {
   if (st.take) { saveSlot(); return play('loop'); }
   startRec();
 };
-$('again').onclick = () => { stopLoop(); st.take = st.mono = st.res = null; saveSlot(); tabsUi(); songUi(); updateChords(); $('cands').innerHTML = ''; $('ch').hidden = true; ['click','half','dbl','again'].forEach(id => $(id).disabled = true); $('rd1').textContent = '–'; $('rd2').textContent = ''; resetBtn(); draw(); startRec(); };
+$('again').onclick = () => { stopLoop(); st.take = st.mono = st.res = null; $('edit').hidden = true; saveSlot(); tabsUi(); songUi(); updateChords(); $('cands').innerHTML = ''; $('ch').hidden = true; ['click','half','dbl','again'].forEach(id => $(id).disabled = true); $('rd1').textContent = '–'; $('rd2').textContent = ''; resetBtn(); draw(); startRec(); };
 $('click').onclick = () => {
   const on = $('click').getAttribute('aria-pressed') !== 'true';
   $('click').setAttribute('aria-pressed', on);
@@ -595,6 +641,104 @@ function manual(f) {
   document.querySelectorAll('.cand').forEach(b => b.setAttribute('aria-pressed', false));
   updateReadout(); updateChords(); restart();
 }
+// ---------- Feinschliff: Griffe, Tempo, Schläge ----------
+let snapOn = true;
+try { snapOn = JSON.parse(localStorage.getItem('looper.snap')) !== false; } catch (e) {}
+$('snap').setAttribute('aria-pressed', snapOn);
+// Position auf den nächsten Anschlag legen, sonst auf einen Nulldurchgang. Suchfenster mindestens
+// ±40 ms, bei langen Aufnahmen etwa zwei Bildschirmpixel (der Finger trifft nicht genauer)
+function snapPos(pos) {
+  const x = st.mono, sr = st.take.sampleRate, n = x.length;
+  pos = Math.max(0, Math.min(n - 1, Math.round(pos)));
+  const zc = p => { // nächster Nulldurchgang innerhalb ±2 ms
+    const w = Math.round(0.002 * sr);
+    for (let d = 0; d <= w; d++) for (const q of [p - d, p + d]) if (q > 0 && q < n && x[q - 1] * x[q] <= 0) return q;
+    return p;
+  };
+  if (!snapOn) return zc(pos);
+  const blk = Math.round(0.001 * sr), w = Math.round(Math.max(0.04 * sr, 2 * n / Math.max(1, $('wave').clientWidth)));
+  const a = Math.max(0, pos - w - 10 * blk), b = Math.min(n, pos + w);
+  const e = []; for (let i = a; i + blk <= b; i += blk) { let s = 0; for (let k = 0; k < blk; k++) s += Math.abs(x[i + k]); e.push(s / blk); }
+  let gpk = 0; for (let i = 0; i < n; i += 64) gpk = Math.max(gpk, Math.abs(x[i]));
+  let best = -1, bestR = 0, lpk = 0;
+  for (let k = 3; k < e.length; k++) { lpk = Math.max(lpk, e[k]); const r = e[k] - e[k - 3]; if (a + k * blk >= pos - w && r > bestR) { bestR = r; best = k; } }
+  if (best < 0 || bestR < 0.25 * lpk || lpk < 0.02 * gpk) return zc(pos);
+  // beim Schrammeln kommen die Saiten nacheinander: den frühesten deutlichen Einsatz nehmen
+  for (let k = 3; k < best; k++) if (a + k * blk >= pos - w && e[k] - e[k - 3] >= 0.4 * bestR) { best = k; break; }
+  // Anschlag gefunden: knapp davor auf den Einsatz legen
+  let i = a + (best - 3) * blk; const top = a + (best + 2) * blk;
+  let pk = 0; for (let k = i; k < Math.min(n, top); k++) pk = Math.max(pk, Math.abs(x[k]));
+  while (i < top && Math.abs(x[i]) < 0.15 * pk) i++;
+  return zc(Math.max(0, i - Math.round(0.003 * sr)));
+}
+let editT = 0;
+function setLoop(start, len, beats, now) {
+  const n = st.take.length, sr = st.take.sampleRate;
+  start = Math.max(0, Math.min(n - Math.round(0.3 * sr), Math.round(start)));
+  len = Math.max(Math.round(0.3 * sr), Math.min(n - start, Math.round(len)));
+  st.start = start; st.len = len; st.beats = Math.max(1, Math.min(64, beats));
+  msg('');
+  document.querySelectorAll('.cand').forEach(b => b.setAttribute('aria-pressed', false));
+  updateReadout(); draw();
+  clearTimeout(editT);
+  const go = () => { updateChords(); restart(); };
+  if (now) go(); else editT = setTimeout(go, 350); // bei schnellem Tippen erst am Ende neu starten
+}
+const curBpm = () => 60 * st.beats / (st.len / st.take.sampleRate);
+function setBpm(bpm) {
+  if (!st.take || !(bpm >= 30 && bpm <= 300)) { updateReadout(); return; }
+  const want = st.beats * 60 / bpm * st.take.sampleRate;
+  setLoop(st.start, want, st.beats);
+  if (st.start + want > st.take.length + 1) {
+    msg('So langsam geht nicht: Die Aufnahme endet vorher. Der Loop geht jetzt bis zum Ende der Aufnahme.');
+    setTimeout(() => { if ($('msg').textContent.startsWith('So langsam')) msg(''); }, 5000);
+  }
+}
+$('bpmM').onclick = () => st.take && setBpm(Math.round((curBpm() - 0.5) * 2) / 2);
+$('bpmP').onclick = () => st.take && setBpm(Math.round((curBpm() + 0.5) * 2) / 2);
+$('bpm').onchange = e => setBpm(parseFloat(e.target.value.replace(',', '.')));
+$('bpm').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+function stepBeats(d) { // Tempo bleibt, Loop wird um einen Schlag länger/kürzer
+  if (!st.take) return;
+  const nb = Math.max(1, Math.min(64, st.beats + d)), bl = st.len / st.beats;
+  setLoop(st.start, nb * bl, nb);
+}
+$('btM').onclick = () => stepBeats(-1);
+$('btP').onclick = () => stepBeats(1);
+$('snap').onclick = () => { snapOn = !snapOn; $('snap').setAttribute('aria-pressed', snapOn); try { localStorage.setItem('looper.snap', JSON.stringify(snapOn)); } catch (e) {} };
+
+// Griffe in der Wellenform: ziehen verschiebt Anfang bzw. Ende, beim Loslassen einrasten
+(function handles() {
+  const cv = $('wave');
+  const toSample = ev => { const r = cv.getBoundingClientRect(); return (ev.clientX - r.left) / r.width * st.mono.length; };
+  cv.addEventListener('pointerdown', ev => {
+    if (!st.take || st.rec) return;
+    const r = cv.getBoundingClientRect(), n = st.mono.length;
+    const xa = r.left + st.start / n * r.width, xb = r.left + (st.start + st.len) / n * r.width;
+    const da = Math.abs(ev.clientX - xa), db = Math.abs(ev.clientX - xb);
+    if (Math.min(da, db) > 30) return;
+    const which = da < db || (da === db && ev.clientX < xa) ? 's' : 'e';
+    st.drag = { which, s: st.start, e: st.start + st.len, off: toSample(ev) - (which === 's' ? st.start : st.start + st.len) };
+    cv.setPointerCapture(ev.pointerId); ev.preventDefault(); draw();
+  });
+  cv.addEventListener('pointermove', ev => {
+    const d = st.drag; if (!d) return;
+    const sr = st.take.sampleRate, n = st.mono.length, p = toSample(ev) - d.off, min = 0.3 * sr;
+    if (d.which === 's') d.s = Math.max(0, Math.min(d.e - min, p)); else d.e = Math.min(n, Math.max(d.s + min, p));
+    draw();
+  });
+  const end = () => {
+    const d = st.drag; if (!d) return;
+    st.drag = null;
+    const s0 = d.which === 's' ? snapPos(d.s) : st.start;
+    let e0 = d.which === 'e' ? Math.min(st.mono.length, snapPos(d.e)) : st.start + st.len;
+    if (e0 - s0 < 0.3 * st.take.sampleRate) e0 = s0 + 0.3 * st.take.sampleRate;
+    setLoop(s0, e0 - s0, st.beats, true); // Schläge bleiben, Tempo folgt der Länge
+  };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+})();
+
 // nach einer Änderung am Loop: Song läuft weiter als Song, sonst Loop des angezeigten Teils
 function restart() { saveSlot(); play(st.play && st.play.mode === 'song' ? 'song' : 'loop'); }
 $('half').onclick = () => manual(0.5);
