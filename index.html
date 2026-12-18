@@ -914,7 +914,15 @@ function loadSlot(k) { const o = st.slots[k]; SLOT_KEYS.forEach(f => { st[f] = o
 function slotData(k) { if (k === st.slot) saveSlot(); return st.slots[k]; }
 
 function ctx() {
-  if (!st.ctx) st.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!st.ctx) {
+    st.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    // Ausgang: etwas Reserve und ein Limiter, damit Loop + Schlagzeug + Effekte nicht übersteuern
+    const c = st.ctx, pre = c.createGain(), lim = c.createDynamicsCompressor();
+    pre.gain.value = 0.85;
+    lim.threshold.value = -1.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
+    pre.connect(lim).connect(c.destination);
+    st.out = pre;
+  }
   if (st.ctx.state === 'suspended') st.ctx.resume();
   return st.ctx;
 }
@@ -923,28 +931,67 @@ function hint(t) { $('hint').textContent = t || ' '; }
 function msg(t) { $('msg').textContent = t; $('msg').hidden = !t; }
 
 // ---------- Aufnahme ----------
+// Aufnahme verlustfrei: das Mikro-Signal wird per AudioWorklet roh mitgeschnitten (kein Opus/MP3).
+// Nur wenn der Browser das nicht kann: MediaRecorder mit hoher Bitrate.
+const CAP_CODE = `class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(8192);this.n=0;this.on=true;
+  this.port.onmessage=e=>{if(e.data==='stop'){if(this.n)this.port.postMessage(this.b.slice(0,this.n));this.n=0;this.on=false;this.port.postMessage('done')}}}
+  process(i){const x=i[0]&&i[0][0];if(x&&this.on){if(this.n+x.length>this.b.length){this.port.postMessage(this.b.slice(0,this.n));this.n=0}
+  this.b.set(x,this.n);this.n+=x.length}return this.on}}registerProcessor('looper-cap',Cap)`;
+async function capRecorder(c, stream) {
+  if (!c.audioWorklet || typeof AudioWorkletNode === 'undefined') return null;
+  try {
+    if (!st.capLoaded) { await c.audioWorklet.addModule(URL.createObjectURL(new Blob([CAP_CODE], { type: 'application/javascript' }))); st.capLoaded = true; }
+  } catch (e) { return null; }
+  const src = c.createMediaStreamSource(stream), node = new AudioWorkletNode(c, 'looper-cap', { numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+  const mute = c.createGain(); mute.gain.value = 0;
+  src.connect(node).connect(mute).connect(c.destination); // muss am Graphen hängen, damit er läuft
+  const parts = []; let resolveDone;
+  const done = new Promise(r => { resolveDone = r; });
+  node.port.onmessage = e => { if (e.data === 'done') resolveDone(); else parts.push(e.data); };
+  return {
+    state: 'recording', src,
+    stop() {
+      if (this.state !== 'recording') return;
+      this.state = 'inactive'; node.port.postMessage('stop');
+      done.then(() => {
+        try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch (e) {}
+        stream.getTracks().forEach(t => t.stop());
+        let n = 0; for (const p of parts) n += p.length;
+        if (n < c.sampleRate * 0.2) { msg('Aufnahme zu kurz.'); resetBtn(); return; }
+        const buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
+        let o = 0; for (const p of parts) { d.set(p, o); o += p.length; }
+        load(buf);
+      });
+    }
+  };
+}
 async function startRec() {
   stopLoop();
   const c = ctx();
   try {
-    st.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    st.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
   } catch (e) {
     msg('Kein Mikrofonzugriff. In der Vorschau hier ist das Mikro gesperrt, also nutze „Audiodatei laden“ oder die installierte Version.');
     return;
   }
-  const chunks = [];
-  const mr = new MediaRecorder(st.stream);
-  mr.ondataavailable = e => e.data.size && chunks.push(e.data);
-  mr.onstop = async () => {
-    st.stream.getTracks().forEach(t => t.stop());
-    const buf = await new Blob(chunks).arrayBuffer();
-    try { load(await c.decodeAudioData(buf)); } catch (e) { msg('Aufnahme konnte nicht gelesen werden.'); }
-  };
+  let mr = await capRecorder(c, st.stream), an;
+  if (mr) { an = c.createAnalyser(); an.fftSize = 1024; mr.src.connect(an); }
+  else {
+    const chunks = [];
+    try { mr = new MediaRecorder(st.stream, { audioBitsPerSecond: 256000 }); } catch (e) { mr = new MediaRecorder(st.stream); }
+    mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+    mr.onstop = async () => {
+      st.stream.getTracks().forEach(t => t.stop());
+      const buf = await new Blob(chunks).arrayBuffer();
+      try { load(await c.decodeAudioData(buf)); } catch (e) { msg('Aufnahme konnte nicht gelesen werden.'); }
+    };
+    an = c.createAnalyser(); an.fftSize = 1024;
+    c.createMediaStreamSource(st.stream).connect(an);
+    mr.start();
+  }
   // Pegel
-  const an = c.createAnalyser(); an.fftSize = 1024;
-  c.createMediaStreamSource(st.stream).connect(an);
   const data = new Float32Array(an.fftSize), t0 = performance.now();
-  st.rec = mr; mr.start();
+  st.rec = mr;
   $('rec').classList.add('on'); $('rec').textContent = 'STOP'; $('rec').setAttribute('aria-label', 'Aufnahme stoppen');
   msg(''); hint('Aufnahme läuft. Tippe auf STOP, wenn du fertig bist.');
   const cv = $('wave'), g = cv.getContext('2d'), hist = [];
@@ -1054,7 +1101,7 @@ function play(mode) {
   const P = st.play = { mode, loopSlot: st.slot, base: 0, passes: [], i: 0, next: c.currentTime + 0.06, timer: 0, srcs: [], cur: -1 };
   P.bus = c.createGain(); fxConnect(P.bus);
   st.gClick = c.createGain(); st.gClick.gain.value = $('click').getAttribute('aria-pressed') === 'true' ? 1 : 0;
-  st.gClick.connect(c.destination);
+  st.gClick.connect(st.out);
   st.playing = true;
   plan(); P.timer = setInterval(plan, 200);
   $('rec').classList.remove('idle'); $('rec').classList.add('play'); $('rec').textContent = '■'; $('rec').setAttribute('aria-label', 'Stoppen');
@@ -1184,10 +1231,10 @@ function fxConnect(src) {
   fx.src = src;
   if (!src) return;
   try { src.disconnect(); } catch (e) {}
-  if (fx.id === 'pur') { src.connect(c.destination); return; }
+  if (fx.id === 'pur') { src.connect(st.out); return; }
   const beat = st.take && st.beats ? st.len / st.take.sampleRate / st.beats : 0.5;
   fx.chain = LoopFx.build(c, fx.id, beat, fx.amt);
-  fx.chain.output.connect(c.destination);
+  fx.chain.output.connect(st.out);
   src.connect(fx.chain.input);
 }
 function fxUi() {
@@ -1227,7 +1274,7 @@ function drumsForPass(q, notBefore) {
   if (dr.id === 'aus') return;
   if (!dr.kit) { drumsKit().then(() => { if (st.play && st.play.passes.includes(q)) redoDrums(q); }).catch(() => {}); return; }
   const c = ctx(), P = st.play;
-  if (!dr.bus) dr.bus = Drums.makeBus(c, c.destination);
+  if (!dr.bus) dr.bus = Drums.makeBus(c, st.out);
   dr.bus.master.gain.value = dr.vol;
   const energy = q.slot === 'B' ? 'full' : 'soft'; // A immer schlicht, B derselbe Beat mit etwas mehr
   const nextSlot = slotAt(P, q.i + 1);
