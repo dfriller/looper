@@ -122,9 +122,10 @@ h2{font-size:17px;margin:22px 0 8px}
     </div>
     <div class="edit" id="edit" hidden>
       <span class="ed"><span class="lbl">BPM</span><button class="s sm" id="bpmM" aria-label="Langsamer: Loop länger">−</button><input id="bpm" inputmode="decimal" aria-label="Tempo in BPM"><button class="s sm" id="bpmP" aria-label="Schneller: Loop kürzer">+</button></span>
+      <span class="ed"><button class="s" id="tHalf" aria-label="Halbes Tempo, Loop bleibt gleich lang">Tempo ½</button><button class="s" id="tDbl" aria-label="Doppeltes Tempo, Loop bleibt gleich lang">Tempo ×2</button></span>
       <span class="ed"><span class="lbl">Schläge</span><button class="s sm" id="btM" aria-label="Ein Schlag weniger">−</button><b id="bt">–</b><button class="s sm" id="btP" aria-label="Ein Schlag mehr">+</button></span>
       <button class="s" id="snap" aria-pressed="true">Einrasten</button>
-      <p class="tip">Anfang und Ende kannst du oben in der Wellenform an den Griffen verschieben.</p>
+      <p class="tip">Anfang und Ende kannst du oben in der Wellenform an den Griffen verschieben. „Tempo ½ / ×2“ lässt den Loop, wie er ist, und zählt nur die Schläge neu.</p>
     </div>
   </section>
   <section class="song" aria-label="Song">
@@ -1008,6 +1009,8 @@ function updateReadout() {
   $('rd2').textContent = (Math.abs(bpm - Math.round(bpm)) < 0.05 ? Math.round(bpm) : bpm.toFixed(1).replace('.', ',')) + ' BPM';
   if (document.activeElement !== $('bpm')) $('bpm').value = bpm.toFixed(1).replace('.', ',');
   $('bt').textContent = st.beats;
+  $('tHalf').disabled = st.beats % 2 !== 0 || st.beats < 2 || bpm / 2 < 30;
+  $('tDbl').disabled = st.beats * 2 > 64 || bpm * 2 > 300;
   $('edit').hidden = false;
   $('dbl').disabled = st.start + 2 * st.len > st.take.length;
   $('half').disabled = st.len / st.take.sampleRate < 0.6;
@@ -1444,6 +1447,9 @@ function stepBeats(d) { // Tempo bleibt, Loop wird um einen Schlag länger/kürz
   const nb = Math.max(1, Math.min(64, st.beats + d)), bl = st.len / st.beats;
   setLoop(st.start, nb * bl, nb);
 }
+// Loop bleibt gleich lang, nur die Schläge werden neu gezählt (doppelt gezählt -> ½)
+$('tHalf').onclick = () => { if (st.take && st.beats % 2 === 0) setLoop(st.start, st.len, st.beats / 2); };
+$('tDbl').onclick = () => { if (st.take && st.beats <= 32) setLoop(st.start, st.len, st.beats * 2); };
 $('btM').onclick = () => stepBeats(-1);
 $('btP').onclick = () => stepBeats(1);
 $('snap').onclick = () => { snapOn = !snapOn; $('snap').setAttribute('aria-pressed', snapOn); try { localStorage.setItem('looper.snap', JSON.stringify(snapOn)); } catch (e) {} };
